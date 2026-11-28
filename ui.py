@@ -1286,6 +1286,7 @@ class MMDPBE_PT_bonetools(Panel):
             r.prop(s, "ik_unit_angle_menu", text="")
             box.prop(s, "ik_use_tail")
             box.prop(s, "ik_add_limit_override")
+            box.prop(s, "ik_show_created")
             box.operator("mmd_pbe.create_ik_bones", icon="ADD")
             box.operator("mmd_pbe.selected_to_ik", icon="CON_KINEMATIC")
             # 腕のキャンセルボーン（肩+〜手首+）: 作る → 服を選んでウェイトを移す

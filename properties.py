@@ -488,6 +488,10 @@ class MMDPBE_Settings(PropertyGroup):
         name="IK角度制限制約を付与(mmd_ik_limit_override)", default=True,
         description="IK角度制限が入っているリンクボーンにmmd_ik_limit_override(LIMIT_ROTATION)を付与し、"
                     "MMDのIK角度制限として書き出せるようにする（制限の無いリンクには付けない）")
+    ik_show_created: BoolProperty(
+        name="作ったボーンを表示", default=False,
+        description="オン: 作った複製・IK・IK先を表示し、IK をつかんで動かせるようにする（足IK のような使い方）。"
+                    "オフ: 複製・IK・IK先を補助のボーンとして非表示にし、IK は親に付いて動くだけにする（キャンセル用の作り）")
     ik_loop: IntProperty(
         name="ループ回数", default=20, min=1, max=1000,
         description="PMXのIKループ回数（初期値20）。Blenderの制約の繰り返し回数には、モデルのIKループ係数を掛けて入れる")

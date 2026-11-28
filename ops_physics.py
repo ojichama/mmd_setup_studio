@@ -1194,13 +1194,14 @@ def _ik_hide(pb):
         pb.bone.hide = True
 
 
-def _ik_setup(arm, s, owner, handle, tip, chain, use_tail):
+def _ik_setup(arm, s, owner, handle, tip, chain, use_tail, show=False):
     """作ったIKを、mmd_tools が PMX から読み込んだIKと同じ形にする。
 
     ・IK 制約: 繰り返し = ループ回数 × モデルのIKループ係数、単位角は IK 制約を持つボーンの mmd_bone へ
     ・角度制限: 制限が入っているリンクにだけ mmd_ik_limit_override を付ける
     ・IK先の mmd_ik_target_override は書き出し用の目印なので、ミュート・影響 0（有効だと Blender で IK先が回る）
-    ・IK と IK先は、非表示・移動不可・先端扱い（親に付いて動くだけの補助ボーン）"""
+    ・IK と IK先は、非表示・移動不可・先端扱い（親に付いて動くだけの補助ボーン）
+    ・show なら、IK と IK先を表示し、IK は動かせるようにする（足IK のように、IK をつかんで動かす使い方）"""
     root = _find_root(arm)
     factor = max(1, int(getattr(getattr(root, "mmd_root", None), "ik_loop_factor", 1) or 1))
     for c in [c for c in owner.constraints if c.type == "IK"]:
@@ -1244,8 +1245,9 @@ def _ik_setup(arm, s, owner, handle, tip, chain, use_tail):
     for pb in (handle, tip):
         if pb is None:
             continue
-        pb.lock_location = (True, True, True)
-        _ik_hide(pb)
+        pb.lock_location = (False, False, False) if (show and pb is handle) else (True, True, True)
+        if not show:
+            _ik_hide(pb)
         pb.mmd_bone.is_tip = True
         pb.mmd_bone.display_connection_type = "OFFSET"
 
@@ -1377,8 +1379,10 @@ class MMDPBE_OT_create_ik_bones(Operator):
             if src is not None:
                 _ik_copy_from(src, dup)
             # 複製ボーンは IK で動かすだけなので、手本（実モデルの 肩+）と同じく非表示
-            _ik_hide(dup)
-            _ik_setup(arm, s, dup, handle, tip, chain, use_tail)
+            # （「作ったボーンを表示」なら表示する）
+            if not s.ik_show_created:
+                _ik_hide(dup)
+            _ik_setup(arm, s, dup, handle, tip, chain, use_tail, show=s.ik_show_created)
             # MMD名(name_j)
             dup.mmd_bone.name_j = jp + base + dupsuf
             handle.mmd_bone.name_j = jp + base + iksuf
@@ -1731,7 +1735,7 @@ class MMDPBE_OT_selected_to_ik(Operator):
             tip = pbs.get(tip_name)
             if carrier is None or handle is None:
                 continue
-            _ik_setup(arm, s, carrier, handle, tip, chain, use_tail)
+            _ik_setup(arm, s, carrier, handle, tip, chain, use_tail, show=s.ik_show_created)
             base_jp = carrier.mmd_bone.name_j or carrier_name
             try:
                 handle.mmd_bone.name_j = base_jp + iksuf
