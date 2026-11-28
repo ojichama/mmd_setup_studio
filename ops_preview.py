@@ -271,11 +271,12 @@ def _ensure_selection_timer():
         pass
 
 
-# 書き出すメッシュの顔ぶれ。通常書き出しのたびにリファレンスの隣（<リファレンス>.meshes.txt）へ残し、
+# 書き出すメッシュと材質の顔ぶれ。通常書き出しのたびにリファレンスの隣（<リファレンス>.meshes.txt）へ残し、
 # 高速書き出しの前と、見張りのタイマーで、いまの顔ぶれと比べる。
-# メッシュの表示・非表示はこのアドオンの操作ではないので、ボタン操作のあとの自動更新では拾えない。
+# 高速書き出しはリファレンスのメッシュ・材質・テクスチャを使い回すので、ここが変わったら通常書き出しにする。
+# メッシュの表示・非表示や、画像の場所の変更はこのアドオンの操作ではないので、ボタン操作のあとの自動更新では拾えない。
 def _mesh_signature(root, prefs):
-    """mmd_tools が書き出すメッシュの名前（「表示中のメッシュだけ」なら、見えているものだけ）。"""
+    """mmd_tools が書き出すメッシュ（「表示中のメッシュだけ」なら、見えているものだけ）と、その材質の値・画像。"""
     model_mod, _rb, _mo = _import_mmd_tools_api()
     meshes = []
     if model_mod is not None:
@@ -286,7 +287,53 @@ def _mesh_signature(root, prefs):
     if prefs.visible_meshes_only:
         # mmd_tools は context.visible_objects に入っているかで決める（＝ビューレイヤーで見えている）
         meshes = [o for o in meshes if o.visible_get()]
-    return "\n".join(sorted(o.name for o in meshes))
+    lines = []
+    mats = {}
+    for o in sorted(meshes, key=lambda x: x.name):
+        slots = [s.material for s in o.material_slots]
+        lines.append(o.name + "\t" + "\t".join(m.name if m else "" for m in slots))
+        for m in slots:
+            if m is not None:
+                mats[m.name] = m
+    stamp_files = prefs.copy_textures == "OVERWRITE"
+    for name in sorted(mats):
+        lines.append("material\t" + name + "\t" + _material_signature(mats[name], stamp_files))
+    return "\n".join(lines)
+
+
+def _material_signature(mat, stamp_files):
+    """材質の MMD の値と、使っている画像の場所。stamp_files なら画像のファイルの時刻と大きさも
+    （「毎回上書き」で、画像を描き直したら写し直すため）。"""
+    parts = []
+    mmd = getattr(mat, "mmd_material", None)
+    if mmd is not None:
+        for p in mmd.bl_rna.properties:
+            if p.identifier == "rna_type" or p.type in ("POINTER", "COLLECTION"):
+                continue
+            try:
+                v = getattr(mmd, p.identifier)
+            except Exception:
+                continue
+            if hasattr(v, "__len__") and not isinstance(v, str):
+                v = tuple(round(x, 6) if isinstance(x, float) else x for x in v)
+            elif isinstance(v, float):
+                v = round(v, 6)
+            parts.append("%s=%r" % (p.identifier, v))
+    tree = getattr(mat, "node_tree", None)
+    for node in (tree.nodes if tree is not None else ()):
+        img = getattr(node, "image", None) if node.type == "TEX_IMAGE" else None
+        if img is None:
+            continue
+        path = bpy.path.abspath(img.filepath, library=img.library) if img.filepath else img.name
+        stamp = ""
+        if stamp_files:
+            try:
+                st = os.stat(path)
+                stamp = "@%d:%d" % (st.st_mtime_ns, st.st_size)
+            except OSError:
+                stamp = "@missing"
+        parts.append("%s:%s%s" % (node.name, os.path.normpath(path), stamp))
+    return "|".join(sorted(parts))
 
 
 def _mesh_signature_path(ref_path):
@@ -708,13 +755,14 @@ class MMDPBE_OT_preview_export(Operator):
         err = None
         how = ""
         ref_path = fast_pmx.ref_path_for(path)
-        # 高速書き出しはリファレンスのメッシュ・材質を使い回すので、書き出すメッシュの顔ぶれ
-        # （表示・非表示、「表示中のメッシュだけ」、足した・消したメッシュ）が変わったら通常書き出しにする
+        # 高速書き出しはリファレンスのメッシュ・材質・テクスチャを使い回すので、書き出すメッシュの顔ぶれ
+        # （表示・非表示、「表示中のメッシュだけ」、足した・消したメッシュ）や、材質の値・画像の場所
+        # （「毎回上書き」なら画像の中身も）が変わったら通常書き出しにする
         mesh_sig = _mesh_signature(root, prefs)
         if (prefs.fast_export and not self.rebuild_reference and not force_rebuild
                 and os.path.isfile(ref_path) and _read_mesh_signature(ref_path) != mesh_sig):
             force_rebuild = True
-            how = "書き出すメッシュが変わった"
+            how = "メッシュか材質・テクスチャが変わった"
         arm = None
         prev_pose = None
         try:
