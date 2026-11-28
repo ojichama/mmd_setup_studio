@@ -42,7 +42,7 @@
 | ![モーションリスト](../images/icons/vw-icon-motion-list.png){ width="32" } | モーションリスト | モーションの一覧のカードを出し入れします（[モーションを読み込む](#モーションを読み込む)） |
 | ![モーションを保存](../images/icons/vw-icon-save.png){ width="32" } | モーションを保存 | いまのモーションを .vmd に保存します |
 | ![配色](../images/icons/vw-icon-palette.png){ width="32" } | 配色 | 画面の色の組み合わせを選びます。選ぶとその場で変わります |
-| ![プリファレンス](../images/icons/vw-icon-preferences.png){ width="32" } | プリファレンス | 配色・文字の大きさ・エフェクトの場所などの設定 |
+| ![プリファレンス](../images/icons/vw-icon-preferences.png){ width="32" } | プリファレンス | 配色・文字の大きさ・エフェクトの場所などの設定（[ビューアのプリファレンス](preferences.md)） |
 | | モデルを開く... | 別のモデルを開きます |
 | | 1 フレーム進める | 1 コマだけ進めます |
 
