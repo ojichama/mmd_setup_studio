@@ -1,0 +1,184 @@
+site_name: MMD Setup Studio
+site_description: MMD モデル（PMX）の剛体・ジョイントを Blender の中で作り・直すアドオンの使い方
+site_url: https://ojichama.github.io/mmd_setup_studio/
+repo_url: https://github.com/ojichama/mmd_setup_studio
+repo_name: mmd_setup_studio
+edit_uri: ""
+copyright: アドオン GPL-3.0-or-later ／ 同梱のビューア MIT
+
+extra:
+  discord: https://discord.gg/sHV32BDYd9
+  social:
+    - icon: fontawesome/brands/discord
+      link: https://discord.gg/sHV32BDYd9
+      name: Discord サーバー
+    - icon: fontawesome/brands/github
+      link: https://github.com/ojichama/mmd_setup_studio
+      name: GitHub
+
+theme:
+  name: material
+  custom_dir: overrides
+  language: ja
+  font: false
+  icon:
+    logo: material/cube-outline
+    repo: fontawesome/brands/github
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: deep purple
+      accent: pink
+      toggle:
+        icon: material/weather-night
+        name: 暗い表示にする
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: deep purple
+      accent: pink
+      toggle:
+        icon: material/weather-sunny
+        name: 明るい表示にする
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.footer
+    - navigation.top
+    - navigation.indexes
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+
+validation:
+  anchors: warn
+  unrecognized_links: warn
+
+extra_css:
+  - stylesheets/extra.css
+
+plugins:
+  - search:
+      lang: ja
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.keys
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+nav:
+  - はじめに:
+      - index.md
+      - インストール: start/install.md
+      - はじめての物理: start/first-physics.md
+      - 画面の見かた: start/panels.md
+  - 自動物理:
+      - autophys/index.md
+      - 作る:
+          - 体の基礎剛体: autophys/body.md
+          - 服まで太らせる: autophys/body-fit.md
+          - 方式（柔軟剤／曲面自動）: autophys/style.md
+          - プリセット: autophys/presets.md
+          - ボーンから作る: autophys/build-bones.md
+          - 表示枠から作る: autophys/build-frames.md
+      - 直す:
+          - 作ったグループ: autophys/groups.md
+          - グループを編集する: autophys/edit.md
+          - 重なり順と質量: autophys/layer-mass.md
+          - 既存の剛体を取り込む: autophys/adopt.md
+      - 仕上げ:
+          - 衝突グループ: autophys/collision.md
+          - 貫通を直す: autophys/penetration.md
+          - よくある直し方: autophys/tips.md
+      - 詳細設定:
+          - 剛体の形: autophys/shape.md
+          - 向きとジョイント: autophys/joints.md
+          - 数値（質量・減衰・制限・バネ）: autophys/values.md
+          - そのほかの操作: autophys/other.md
+  - 物理のコツ:
+      - knowhow/index.md
+      - 数とウェイト: knowhow/structure.md
+      - 物理の始まり: knowhow/start.md
+      - 基礎剛体と剛体の形: knowhow/rigid.md
+      - ジョイント: knowhow/joints.md
+      - 質量と減衰: knowhow/mass.md
+      - 部位ごとのコツ: knowhow/parts.md
+      - 体ごと動かしたときの貫通: knowhow/move.md
+  - PMXE 風エディタ:
+      - editor/index.md
+      - 一覧:
+          - 材質: editor/material.md
+          - ボーン: editor/bone.md
+          - 剛体: editor/rigid.md
+          - Joint: editor/joint.md
+          - モーフ: editor/morph.md
+      - 剛体・ジョイントの道具:
+          - 表示 / 選択: editor/visibility.md
+          - ボーンへ調整: editor/to-bone.md
+          - 左右作成 / 対称化: editor/symmetry.md
+          - ジョイントの動く範囲: editor/joint-range.md
+          - ジョイントを接続剛体へ整列: editor/align.md
+          - 剛体・ジョイントの収集: editor/collect.md
+      - 確かめる:
+          - データ検証: editor/validate.md
+          - 不正ジョイントの検証: editor/invalid-joints.md
+          - 重なり検出: editor/overlap.md
+  - ボーン:
+      - bones/index.md
+      - 作る:
+          - IK ボーン作成: bones/ik.md
+          - 腕のキャンセルボーン: bones/arm-cancel.md
+          - IK 制御スカート: bones/ik-skirt.md
+          - 先ボーン: bones/tip.md
+          - 自動ボーン＋ウェイト: bones/auto-bone.md
+          - 準標準ボーン: bones/semi-standard.md
+      - 直す:
+          - MMD ボーン化: bones/mmd-bone.md
+          - 左右対称化: bones/symmetrize.md
+          - CSV からボーン入れ替え: bones/csv-replace.md
+          - ボーンの順番: bones/order.md
+          - 変形階層の補正: bones/deform-order.md
+          - 表示先ボーンで接続: bones/connect.md
+          - 捩りボーンの軸を直す: bones/twist-axis.md
+  - そのほかの機能:
+      - 表示枠: tools/frames.md
+      - 順序リストとグラデーション: tools/gradient.md
+      - CSV 入出力: tools/csv.md
+      - 名前を一括変更: tools/rename.md
+      - 身長に合わせる: tools/height.md
+      - SDEF 設定: tools/sdef.md
+      - カラー変換（エッジ）: tools/edge-color.md
+      - 左右分割モーフ: tools/morph-split.md
+      - 材質モーフ: tools/material-morph.md
+      - 材質の順番を固定する: tools/material-order.md
+  - ビューア:
+      - viewer/index.md
+      - 画面と操作: viewer/screen.md
+      - 物理を確かめる: viewer/physics.md
+      - 見た目を調整する: viewer/look.md
+      - .fx を書き出す: viewer/fx-export.md
+      - ray-mmd モード: viewer/ray-mmd.md
+      - AlternativeFull モード: viewer/alternativefull.md
+  - 困ったとき:
+      - Q&A: help/faq.md
+      - アドオンの設定: help/preferences.md
+      - ライセンス: help/license.md

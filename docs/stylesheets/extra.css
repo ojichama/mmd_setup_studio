@@ -1,0 +1,28 @@
+/* 日本語の本文を読みやすく（行間を少し広げ、和文の字体を優先する） */
+:root {
+  --md-text-font: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Noto Sans JP", sans-serif;
+  --md-code-font: "Consolas", "Menlo", "Noto Sans Mono", monospace;
+}
+
+.md-typeset {
+  line-height: 1.8;
+}
+
+/* 手順の番号付きリストを少し詰める */
+.md-typeset ol li {
+  margin-bottom: 0.3em;
+}
+
+/* 横に寄せた画像の下から、次の見出しを始める */
+.md-typeset h2 {
+  clear: both;
+}
+
+/* 狭い画面では、横に寄せた画像を本文の上に置く */
+@media screen and (max-width: 44.9375em) {
+  .md-typeset img[align] {
+    float: none;
+    display: block;
+    margin: 0 auto 1em;
+  }
+}
