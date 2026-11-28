@@ -61,12 +61,12 @@ Blender で書き出し直すたびに、自動で読み直します。
 | Windows | `%APPDATA%\MMDSetupStudioViewer\` |
 | Mac | `~/Library/Application Support/MMDSetupStudioViewer/` |
 
-前の名前（MikuDanceViewer）のころの設定フォルダがあれば、初めて起動したときに、その中身（VMD リスト・カードの配置など）を写して使います。
+前の名前（MikuDanceViewer）のころの設定フォルダがあれば、初めて起動したときに、その中身（モーションリスト・カードの配置など）を写して使います。
 
 | ファイル | 中身 |
 |---|---|
 | `dock_sdl.txt` | カードの配置 |
-| `vmd_presets_sdl.txt` | VMD リスト |
+| `vmd_presets_sdl.txt` | モーションリスト |
 | `viewer_sdl_log.txt` | 動作の記録（起動のたびに作り直します）。困ったときはこれを見てください |
 
 すべての項目の説明は、ビューアのフォルダの `使い方.txt` にあります。
