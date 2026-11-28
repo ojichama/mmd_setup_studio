@@ -111,6 +111,24 @@ def _viewer_setting(prefs):
     return viewer_path.pick(given, os.path.dirname(os.path.abspath(__file__)))
 
 
+def fill_viewer_setting():
+    """プリファレンスの「ビューア」が空か、もう無い場所を指しているとき、同梱のビューアの場所を入れる。
+    空のままでも同梱のビューアで起動はできるが、欄が空だと設定されていないように見えるため。
+    手で選んだ場所（いまある場所）は変えない。登録のあとにタイマーで 1 回だけ呼ぶ。"""
+    try:
+        prefs = bpy.context.preferences.addons[__package__].preferences
+    except (KeyError, AttributeError):
+        return None
+    bundled = viewer_path.pick("", os.path.dirname(os.path.abspath(__file__)))
+    if not bundled:
+        return None  # 同梱のビューアが無い（開発用のフォルダなど）
+    given = bpy.path.abspath(prefs.viewer_exe) if prefs.viewer_exe else ""
+    if given and os.path.exists(given):
+        return None
+    prefs.viewer_exe = bundled
+    return None
+
+
 # ---------------------------------------------------------------------
 # ボタン操作のあとの自動更新
 #   このアドオンのボタン（データを書き換える操作）が終わったら、ビューアが起動しているときだけ

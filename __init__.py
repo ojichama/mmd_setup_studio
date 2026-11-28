@@ -50,6 +50,9 @@ def register():
     utils._build_group_icons()
     utils._build_cat_icons()
     ops_preview._ensure_selection_timer()
+    # プリファレンスの「ビューア」が空なら、同梱のビューアの場所を入れる（登録が終わってから）
+    if not bpy.app.timers.is_registered(ops_preview.fill_viewer_setting):
+        bpy.app.timers.register(ops_preview.fill_viewer_setting, first_interval=0.2, persistent=True)
     ops_jrange._jr_register()           # ジョイントの動く範囲の描画
     ops_autobone._ab_register()         # ケージの表示と、制御点でケージを動かす処理
     ops_physics._bdw_register()         # 通常のボーン削除でも、ウェイトを親へ統合する
