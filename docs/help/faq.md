@@ -22,6 +22,19 @@
 
     読み込みに失敗したときは、画面の一番下（ステータスバー）か **情報** エディタに、理由の文が出ます。
 
+??? question "更新したら「Failed to remove existing directory」「Add-on not loaded」と出て、アドオンが使えなくなった"
+    4.287.0 までの版で、ビューアを開いたまま更新すると起きます。
+    動いているビューアのファイルを Windows が消させないので、更新が途中で止まり、アドオンの中身が `viewer` フォルダだけになります。
+
+    1. ビューア（`MMDSetupStudioViewer.exe`）を閉じる。見当たらなければ、タスクマネージャーで終了する
+    2. Blender を終了して、起動し直す
+    3. **エクステンションを入手** で **MMD Setup Studio** をもう一度インストールする
+
+    それでも直らないときは、Blender を終了してから、次のフォルダを消してインストールし直してください。
+    `%APPDATA%\Blender Foundation\Blender\<版>\extensions\raw_githubusercontent_com\mmd_setup_studio`
+
+    4.288.0 からは、ビューアをアドオンの外へ写してから起動するので、この問題は起きません。
+
 ??? question "パネルが見当たらない"
     多くのパネルは、PMXE風エディタの切り替え（材質・ボーン・剛体・Joint・モーフ・自動物理・検証）によって出たり消えたりします。
     [画面の見かた](../start/panels.md#切り替えごとに出るパネル) で、どの切り替えで出るかを確かめてください。

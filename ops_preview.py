@@ -102,7 +102,12 @@ def _viewer_running(prefs):
     if _viewer_alive():
         return True
     exe = viewer_path.resolve(_viewer_setting(prefs)) if prefs is not None else ""
+    # 同梱のビューアは、アドオンの外へ写した方が動いている
+    exe = viewer_path.run_copy(exe, _ADDON_DIR, viewer_path.default_cache_root(), make=False)
     return _exe_running(exe) if exe else False
+
+
+_ADDON_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 def _viewer_setting(prefs):
@@ -487,6 +492,9 @@ def _launch_viewer(prefs, pmx_path):
     exe = viewer_path.resolve(given)
     if not exe:
         return "ビューアが見つかりません: %s" % os.path.normpath(given)
+    # 同梱のビューアは、アドオンのフォルダの外へ写してから起動する（動いている exe があると、
+    # Windows ではアドオンを更新するときに消せず、読み込めないアドオンが残るため）
+    exe = viewer_path.run_copy(exe, _ADDON_DIR, viewer_path.default_cache_root())
 
     # ライブリロード中でも、環境変数で渡す設定が変わったら起動し直すしかない
     if (prefs.restart_viewer or prefs.live_reload) and _viewer_alive():
