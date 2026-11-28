@@ -265,8 +265,84 @@ def _ensure_selection_timer():
     try:
         if not bpy.app.timers.is_registered(_selection_watch):
             bpy.app.timers.register(_selection_watch, first_interval=1.0, persistent=True)
+        if not bpy.app.timers.is_registered(_mesh_watch):
+            bpy.app.timers.register(_mesh_watch, first_interval=1.0, persistent=True)
     except Exception:
         pass
+
+
+# 書き出すメッシュの顔ぶれ。通常書き出しのたびにリファレンスの隣（<リファレンス>.meshes.txt）へ残し、
+# 高速書き出しの前と、見張りのタイマーで、いまの顔ぶれと比べる。
+# メッシュの表示・非表示はこのアドオンの操作ではないので、ボタン操作のあとの自動更新では拾えない。
+def _mesh_signature(root, prefs):
+    """mmd_tools が書き出すメッシュの名前（「表示中のメッシュだけ」なら、見えているものだけ）。"""
+    model_mod, _rb, _mo = _import_mmd_tools_api()
+    meshes = []
+    if model_mod is not None:
+        try:
+            meshes = list(model_mod.FnModel.iterate_mesh_objects(root))
+        except Exception:
+            meshes = []
+    if prefs.visible_meshes_only:
+        # mmd_tools は context.visible_objects に入っているかで決める（＝ビューレイヤーで見えている）
+        meshes = [o for o in meshes if o.visible_get()]
+    return "\n".join(sorted(o.name for o in meshes))
+
+
+def _mesh_signature_path(ref_path):
+    return ref_path + ".meshes.txt"
+
+
+def _read_mesh_signature(ref_path):
+    """前の通常書き出しの顔ぶれ。無ければ None。"""
+    try:
+        with open(_mesh_signature_path(ref_path), "r", encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def _write_mesh_signature(ref_path, sig):
+    try:
+        with open(_mesh_signature_path(ref_path), "w", encoding="utf-8", newline="\n") as f:
+            f.write(sig)
+    except OSError:
+        pass
+
+
+_mesh_watch_asked = {"sig": None}
+
+
+def _mesh_watch_changed(prefs):
+    """いまの顔ぶれが、前に書き出した顔ぶれと違えば、いまの顔ぶれを返す（同じ・まだ書き出していなければ None）。"""
+    root = _any_mmd_root()
+    if root is None:
+        return None
+    pmx = _preview_pmx_path(prefs, root)
+    if not pmx:
+        return None
+    saved = _read_mesh_signature(fast_pmx.ref_path_for(pmx))
+    if saved is None:
+        return None
+    now = _mesh_signature(root, prefs)
+    return now if now != saved else None
+
+
+def _mesh_watch():
+    """メッシュを表示・非表示にしたり「表示中のメッシュだけ」を切り替えたら、自動更新を頼む（同じ変化には 1 回だけ）。"""
+    try:
+        prefs = _preview_prefs()
+        if prefs is None or not getattr(prefs, "auto_update", True):
+            return 1.0
+        now = _mesh_watch_changed(prefs)
+        if now is None:
+            _mesh_watch_asked["sig"] = None
+        elif _mesh_watch_asked["sig"] != now:
+            _mesh_watch_asked["sig"] = now
+            _preview_request_update()
+    except Exception:
+        pass
+    return 0.5
 
 
 def _live_keys(env):
@@ -632,6 +708,13 @@ class MMDPBE_OT_preview_export(Operator):
         err = None
         how = ""
         ref_path = fast_pmx.ref_path_for(path)
+        # 高速書き出しはリファレンスのメッシュ・材質を使い回すので、書き出すメッシュの顔ぶれ
+        # （表示・非表示、「表示中のメッシュだけ」、足した・消したメッシュ）が変わったら通常書き出しにする
+        mesh_sig = _mesh_signature(root, prefs)
+        if (prefs.fast_export and not self.rebuild_reference and not force_rebuild
+                and os.path.isfile(ref_path) and _read_mesh_signature(ref_path) != mesh_sig):
+            force_rebuild = True
+            how = "書き出すメッシュが変わった"
         arm = None
         prev_pose = None
         try:
@@ -687,6 +770,7 @@ class MMDPBE_OT_preview_export(Operator):
                 )
                 # 次回以降の土台にする
                 shutil.copy2(path, ref_path)
+                _write_mesh_signature(ref_path, mesh_sig)
                 fast_pmx.invalidate_cache()
                 fast_pmx.load_reference(ref_path)
                 how = (how + " / " if how else "") + "通常書き出し（リファレンス更新）"

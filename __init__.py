@@ -103,7 +103,7 @@ def unregister():
             bpy.app.handlers.load_post.remove(utils._on_load_post_ensure_timer)
     except Exception:
         pass
-    for _t in (utils._live_timer, utils._overlap_timer, ops_preview._selection_watch):
+    for _t in (utils._live_timer, utils._overlap_timer, ops_preview._selection_watch, ops_preview._mesh_watch):
         try:
             if bpy.app.timers.is_registered(_t):
                 bpy.app.timers.unregister(_t)
