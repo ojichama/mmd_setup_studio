@@ -23,6 +23,10 @@ FIELDS = (
     ("shade2_color", "c", (0.8, 0.7, 0.8), 0.0, 1.0),
     ("shadow_hue", "f", 0.0, -0.5, 0.5),
     ("shadow_sat", "f", 1.0, 0.0, 2.0),
+    # 影へ広がる境界の色（境目のぼかしを影の側へだけ広げた所に、色を混ぜる）
+    ("border_strength", "f", 0.0, 0.0, 1.0),
+    ("border_color", "c", (1.0, 0.1, 0.0), 0.0, 1.0),
+    ("border_range", "f", 0.08, 0.0, 1.0),
     ("bounce_strength", "f", 0.0, 0.0, 1.0),
     ("bounce_color", "c", (0.6, 0.75, 1.0), 0.0, 1.0),
     ("ramp_strength", "f", 1.0, 0.0, 1.0),
@@ -423,22 +427,27 @@ float @G@_blushAmount : CONTROLOBJECT < string name = "(self)"; string item = "@
     float sdfRange = 1.0 / (0.012 + 0.3 * sdfBlur + 40.0 * sdfBlur * sdfBlur);
     float4 sdfSumH = sdfHere * 0.001, sdfSumT = sdfThere * 0.001;
     float4 sdfAllH = float4(0.001, 0.001, 0.001, 0.001), sdfAllT = sdfAllH;
+    // この場所（H）と、左右を返した場所（T）は、別々の回し方でならす（一緒に回すと、ほかの質感と重ねたときに
+    // ps_3_0 の一時レジスタが足りなくなる）。真っ黒な所（顔の外）は混ぜない。
     for (int sdfI = 0; sdfI < 40; sdfI++) {
         float sdfPart = (float(sdfI) + 0.5) / 40.0;
         float sdfTurn = float(sdfI) * 2.39996;
-        float2 sdfOff = float2(cos(sdfTurn), sin(sdfTurn)) * (sqrt(sdfPart) * sdfReach);
-        float4 sdfA = @TG_sdf_texture@ uv + sdfOff, LOOK_GRAD(sdfReach * 0.095));
-        float4 sdfB = @TG_sdf_texture@ float2(1.0 - uv.x, uv.y) + sdfOff, LOOK_GRAD(sdfReach * 0.095));
-        float4 sdfDa = (sdfA - sdfHere) * sdfRange, sdfDb = (sdfB - sdfThere) * sdfRange;
-        float4 sdfWa = saturate(1.0 - sdfDa * sdfDa * 0.25), sdfWb = saturate(1.0 - sdfDb * sdfDb * 0.25);
-        // 真っ黒な所（顔の外）は混ぜない。
-        float sdfNear = exp(-2.0 * sdfPart);
+        float4 sdfA = @TG_sdf_texture@ uv + float2(cos(sdfTurn), sin(sdfTurn)) * (sqrt(sdfPart) * sdfReach), LOOK_GRAD(sdfReach * 0.095));
+        float4 sdfDa = (sdfA - sdfHere) * sdfRange;
+        float4 sdfWa = saturate(1.0 - sdfDa * sdfDa * 0.25);
         float sdfMa = saturate((@G@_sdf_mode > 3.5 && @G@_sdf_mode < 4.5 ? sdfA.a : max(max(sdfA.r, sdfA.g), sdfA.b)) * 40.0);
-        float sdfMb = saturate((@G@_sdf_mode > 3.5 && @G@_sdf_mode < 4.5 ? sdfB.a : max(max(sdfB.r, sdfB.g), sdfB.b)) * 40.0);
-        sdfWa *= sdfWa * (sdfNear * sdfMa);
-        sdfWb *= sdfWb * (sdfNear * sdfMb);
+        sdfWa *= sdfWa * (exp(-2.0 * sdfPart) * sdfMa);
         sdfSumH += sdfA * sdfWa;
         sdfAllH += sdfWa;
+    }
+    for (int sdfJ = 0; sdfJ < 40; sdfJ++) {
+        float sdfPart = (float(sdfJ) + 0.5) / 40.0;
+        float sdfTurn = float(sdfJ) * 2.39996;
+        float4 sdfB = @TG_sdf_texture@ float2(1.0 - uv.x, uv.y) + float2(cos(sdfTurn), sin(sdfTurn)) * (sqrt(sdfPart) * sdfReach), LOOK_GRAD(sdfReach * 0.095));
+        float4 sdfDb = (sdfB - sdfThere) * sdfRange;
+        float4 sdfWb = saturate(1.0 - sdfDb * sdfDb * 0.25);
+        float sdfMb = saturate((@G@_sdf_mode > 3.5 && @G@_sdf_mode < 4.5 ? sdfB.a : max(max(sdfB.r, sdfB.g), sdfB.b)) * 40.0);
+        sdfWb *= sdfWb * (exp(-2.0 * sdfPart) * sdfMb);
         sdfSumT += sdfB * sdfWb;
         sdfAllT += sdfWb;
     }
@@ -550,6 +559,14 @@ float @G@_ShadowSoft(float4 z) {
 """),
     Block("影の色相と彩度", "DARK", (("shadow_hue", "hue"),), """\
     dark = lookHue(dark, @G@_shadow_hue, @G@_shadow_sat);
+"""),
+    Block("影へ広がる境界の色", "DARK", (("border_strength", ">0"),), """\
+    // 境目のぼかしを、影の側へだけ「広がる幅」だけ広げる（光の側の端はそのまま）。
+    // 広げた所では、影の色を光の色へ「広がる色」の分だけ寄せる。影の外側ほど遅れて暗くなる。
+    // 落ち影の中では広げない（明暗に落ち影を掛けてから測る）。影そのものの境目は変えない。
+    float borderMin = @G@_ShadePos - softAt * 0.5 - @G@_border_range;
+    float borderW = saturate((facing * open - borderMin) / (softAt + @G@_border_range + 0.001));
+    dark = lerp(dark, albedo.rgb, borderW * @G@_border_color * @G@_border_strength);
 """),
     # ---- LIT: color（明暗を混ぜたあと）を書き換える ----
     Block("ランプ画像", "LIT", (("ramp_texture", "set"), ("ramp_strength", ">0")), """\

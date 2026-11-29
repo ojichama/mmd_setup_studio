@@ -70,6 +70,7 @@ _BASE_FIELDS = (
     ("fake_soft", "f", 0.2, 0.0, 1.0),        # ふちのぼかし
     ("fake_gap", "f", 0.05, 0.0, 2.0),        # これより手前にある物だけを影にする（MMD の長さ。自分自身の影を防ぐ）
     ("fake_hide", "b", False, 0, 1),          # 見せない（落とす影の形だけに使う。これだけで影を落とす側になる）
+    ("fake_alpha", "f", 0.01, 0.0, 1.0),      # 見せない材質の形: 画像のアルファがこれより薄い所は、影にしない
     ("fake_front", "f", 0.0, 0.0, 1.0),       # 受ける側: 顔の横を向いた面で影を消す量（こめかみ・耳で影が引き伸びるのを防ぐ）
     ("plane_shadow", "b", False, 0, 1),       # 影の板として重ねる（乗算）。板の形のまま、下の色に影色を掛ける
 )
@@ -801,11 +802,14 @@ FAKE_OUTPUT FakeVS(float4 Pos : POSITION, float3 Normal : NORMAL, float2 Tex : T
 }
 
 // 抜きのある所（アルファが limit より小さい所）は、影を落とさない。見せない材質（影の板）は薄いので、limit を小さくする。
-float4 FakePS(FAKE_OUTPUT IN, uniform float limit) : COLOR0 {
+// 見せない材質は、画像のアルファが shape より薄い所も落とさない（アルファで形を描いた板の、ぼけたふちを切る）。
+float4 FakePS(FAKE_OUTPUT IN, uniform float limit, uniform float shape) : COLOR0 {
     float alpha = MaterialDiffuse.a;
     float4 texColor = tex2D(ObjTexSampler, IN.Tex);
-    if (use_texture)
+    if (use_texture) {
         alpha *= texColor.a;
+        clip(texColor.a - shape);
+    }
     clip(alpha - limit);
     return float4(IN.Depth, 0.0, 0.0, 1.0);
 }
@@ -817,17 +821,17 @@ _FAKE_PASS = """\
     pass DrawFakeStretch {
         AlphaBlendEnable = FALSE; AlphaTestEnable = FALSE; CullMode = NONE;
         VertexShader = compile vs_3_0 FakeVS(-1.0, float2(@fake_x@, @fake_offset@), @fake_near@);
-        PixelShader = compile ps_3_0 FakePS(@fake_limit@);
+        PixelShader = compile ps_3_0 FakePS(@fake_limit@, @fake_shape@);
     }
     pass DrawFakeFull {
         AlphaBlendEnable = FALSE; AlphaTestEnable = FALSE; CullMode = NONE;
         VertexShader = compile vs_3_0 FakeVS(1.0, float2(@fake_x@, @fake_offset@), @fake_near@);
-        PixelShader = compile ps_3_0 FakePS(@fake_limit@);
+        PixelShader = compile ps_3_0 FakePS(@fake_limit@, @fake_shape@);
     }
     pass DrawFakeHalf {
         AlphaBlendEnable = FALSE; AlphaTestEnable = FALSE; CullMode = NONE;
         VertexShader = compile vs_3_0 FakeVS(0.5, float2(@fake_x@, @fake_offset@), @fake_near@);
-        PixelShader = compile ps_3_0 FakePS(@fake_limit@);
+        PixelShader = compile ps_3_0 FakePS(@fake_limit@, @fake_shape@);
     }
 """
 
@@ -1185,7 +1189,10 @@ _PACK_NOTE = "// 値は 4 つずつまとめて渡す（定数で書くと、MME
 _PACK_LINE = re.compile(r"^static const float(3?) (G[0-9]+_\w+) = (?:float3\(([-0-9., ]+)\)|([-0-9.]+));(.*)$")
 
 
-PACK_LIMIT = 32  # まとめる数の上限（ps_3_0 の定数の枠 224 を使い切らないように。超える分の数値は、定数のまま書く）
+# まとめる数の上限。グループ（＝ピクセルシェーダー 1 本）ごとに数える（ps_3_0 の定数の枠 224 は、シェーダー 1 本ごと）。
+# 超える分の数値は、定数のまま書く。32・28 では fuzz で定数の枠が溢れる組み合わせがあった。.fx 1 本の合計で数えていたときは、
+# グループの多い .fx（髪ごしのマスクなど）で定数のままの値が増え、コンパイラが値の組み合わせで落ちた。
+PACK_LIMIT = 26
 
 
 def pack_values(text):
@@ -1198,17 +1205,21 @@ def pack_values(text):
     hits = [(i, m) for i, m in ((i, _PACK_LINE.match(line)) for i, line in enumerate(lines)) if m]
     if not hits:
         return text
-    room = max(PACK_LIMIT - sum(1 for _i, m in hits if m.group(1)), 0) * 4
-    scalars = [m for _i, m in hits if not m.group(1)][:room]
-    chosen = {m.group(2) for m in scalars}
+    owner = lambda m: m.group(2).split("_", 1)[0]  # "G3" など
+    owners = list(dict.fromkeys(owner(m) for _i, m in hits))
+    packs, place, chosen = [], {}, set()
+    for group in owners:
+        mine = [m for _i, m in hits if owner(m) == group]
+        room = max(PACK_LIMIT - sum(1 for m in mine if m.group(1)), 0) * 4
+        scalars = [m for m in mine if not m.group(1)][:room]
+        chosen.update(m.group(2) for m in scalars)
+        for at in range(0, len(scalars), 4):
+            part = scalars[at:at + 4]
+            for k, m in enumerate(part):
+                place[m.group(2)] = "LookPack%d.%s" % (len(packs), "xyzw"[k])
+            values = [m.group(4) for m in part] + ["0.000"] * (4 - len(part))
+            packs.append("float4 LookPack%d = float4(%s); // %s" % (len(packs), ", ".join(values), ", ".join(m.group(2) for m in part)))
     hits = [(i, m) for i, m in hits if m.group(1) or m.group(2) in chosen]
-    packs, place = [], {}
-    for at in range(0, len(scalars), 4):
-        part = scalars[at:at + 4]
-        for k, m in enumerate(part):
-            place[m.group(2)] = "LookPack%d.%s" % (len(packs), "xyzw"[k])
-        values = [m.group(4) for m in part] + ["0.000"] * (4 - len(part))
-        packs.append("float4 LookPack%d = float4(%s); // %s" % (len(packs), ", ".join(values), ", ".join(m.group(2) for m in part)))
     for _i, m in hits:
         if m.group(1):
             place[m.group(2)] = "LookPack%d.xyz" % len(packs)
@@ -1318,7 +1329,8 @@ def build_fake_fx(look):
         cast = _casts(group)
         name = "G%d" % index
         values = {"fake_offset": _number(group["fake_offset"]), "fake_x": _number(group["fake_x"]),
-                  "fake_near": _number(0.1 if group["fake_hide"] else 0.0), "fake_limit": _number(0.01 if group["fake_hide"] else 0.3)}
+                  "fake_near": _number(0.1 if group["fake_hide"] else 0.0), "fake_limit": _number(0.01 if group["fake_hide"] else 0.3),
+                  "fake_shape": _number(group["fake_alpha"] if group["fake_hide"] else 0.0)}
         for mmd_pass, suffix, _flag in (("object", "", "false"), ("object_ss", "SS", "true")):
             head = ' < string MMDPass = "%s";%s >' % (mmd_pass, _subset(members, index))
             if cast:
