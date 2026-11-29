@@ -2005,6 +2005,41 @@ def _side_suffix(name):
     return m.group(1) if m else ""
 
 
+# ---------------------------------------------------------------------
+# MMD 用の名前 ⇔ Blender の名前（左右の書き方だけを入れ替える）
+#   MMD（日本語名）: 先頭に 左／右（左腕）
+#   Blender・英語名: 末尾に _L／_R（腕_L）。剛体の左右名の付け方（_sym_force_side）と同じ形
+# ---------------------------------------------------------------------
+_NC_DUP_RE = re.compile(r"\.\d{3,}$")                 # Blender が付けた重複の印（.001）
+_NC_SUFFIX_RE = re.compile(r"^(.+?)[._]([LRlr])$")    # 末尾の左右（.L _L .l _l）
+
+
+def mmd_name_to_blender(name, sep="_", english=False):
+    """MMD 用の名前を Blender の名前へ。先頭の 左／右 を末尾の _L／_R（sep="." なら .L／.R）に。
+    左右の無い名前はそのまま。「左」だけの名前（残りが空）もそのまま。
+    english=True（英語名の欄から）は、末尾の左右の区切りだけを sep にそろえる"""
+    name = name or ""
+    if english:
+        m = _NC_SUFFIX_RE.match(name)
+        return (m.group(1) + sep + m.group(2).upper()) if m else name
+    if len(name) > 1 and name[0] in "左右":
+        return name[1:] + sep + ("L" if name[0] == "左" else "R")
+    return name
+
+
+def blender_name_to_mmd(name, english=False):
+    """Blender の名前を MMD 用の名前へ。末尾の重複の印（.001）は外す。
+    日本語名は末尾の _L／_R（.L も可）を先頭の 左／右 に。english=True なら末尾 _L／_R の形にそろえる"""
+    name = _NC_DUP_RE.sub("", name or "")
+    m = _NC_SUFFIX_RE.match(name)
+    if not m:
+        return name
+    base, sd = m.group(1), m.group(2).upper()
+    if english:
+        return base + "_" + sd
+    return ("左" if sd == "L" else "右") + base
+
+
 def _side_jp(name):
     """左右の日本語接頭（左/右）を返す。判定できなければ ''。"""
     sd = _name_side(name)

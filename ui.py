@@ -2073,6 +2073,37 @@ class MMDPBE_PT_rename(Panel):
         layout.operator("mmd_pbe.rename", icon="CHECKMARK")
 
 
+class MMDPBE_PT_name_convert(Panel):
+    """MMD 用の名前 ⇔ Blender の名前（左右は 左腕 ⇔ 腕_L）"""
+    bl_label = "名前の変換（MMD名 ⇔ Blender名）"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "PMXE"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    @classmethod
+    def poll(cls, context):
+        return context.scene.mmd_pbe.pmxe_mode in ("BONE", "RIGID", "JOINT")
+
+    def draw(self, context):
+        layout = self.layout
+        s = context.scene.mmd_pbe
+        r = layout.row(align=True)
+        r.prop(s, "nc_field", expand=True)
+        r = layout.row(align=True)
+        r.prop(s, "nc_sep", expand=True)
+        what = {"BONE": "ボーン", "RIGID": "剛体", "JOINT": "ジョイント"}[s.pmxe_mode]
+        for direction, text, icon in (("TO_BLENDER", "MMD名 → Blender名", "TRIA_RIGHT"),
+                                      ("TO_MMD", "Blender名 → MMD名", "TRIA_LEFT")):
+            col = layout.column(align=True)
+            col.label(text=text, icon=icon)
+            r = col.row(align=True)
+            op = r.operator("mmd_pbe.name_convert", text="選択した%s" % what)
+            op.direction, op.scope = direction, "SELECTED"
+            op = r.operator("mmd_pbe.name_convert", text="モデル全体")
+            op.direction, op.scope = direction, "MODEL"
+
+
 class MMDPBE_PT_height(Panel):
     bl_label = "身長158cmもどき"
     bl_space_type = "VIEW_3D"
@@ -2251,6 +2282,7 @@ classes = (
     MMDPBE_PT_collect,
     MMDPBE_PT_io,
     MMDPBE_PT_rename,
+    MMDPBE_PT_name_convert,
     MMDPBE_PT_preview,
     MMDPBE_PT_preview_settings,
 )

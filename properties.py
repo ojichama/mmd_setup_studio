@@ -965,6 +965,21 @@ class MMDPBE_Settings(PropertyGroup):
     rn_obj: BoolProperty(name="オブジェクト名", default=True)
     rn_name_j: BoolProperty(name="MMD名(日)", default=False)
     rn_name_e: BoolProperty(name="MMD名(英)", default=False)
+    # --- 名前の変換（MMD 用の名前 ⇔ Blender の名前） ---
+    nc_field: EnumProperty(
+        name="MMD の欄",
+        description="変換に使う MMD 用の名前の欄",
+        items=[("J", "日本語名", "名前（日）。左右は先頭の 左／右"),
+               ("E", "英語名", "名前（英）。左右は末尾の _L／_R")],
+        default="J",
+    )
+    nc_sep: EnumProperty(
+        name="左右の区切り",
+        description="Blender の名前の末尾に付ける左右の形",
+        items=[("_", "_L / _R", "腕_L（保存時の名前の整形と同じ形）"),
+               (".", ".L / .R", "腕.L（Blender の左右反転が使う形）")],
+        default="_",
+    )
 
     # --- 接続ジョイント生成（チェックした剛体をリスト順に連結） ---
     con_order: EnumProperty(

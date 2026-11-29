@@ -3908,6 +3908,246 @@ class MMDPBE_OT_rename(Operator):
         return {"FINISHED"}
 
 
+# ---------------------------------------------------------------------
+# 名前の変換（MMD 用の名前 ⇔ Blender の名前）
+#   同じ名前になる組は、どちらも変えない（Blender の「.001」を作らない）。変えなかった名前は報告する。
+#   ボーンを変えるときは、頂点グループ・表示枠・付与用の補助ボーン（_dummy_／_shadow_）もそろえる。
+# ---------------------------------------------------------------------
+_NC_TMP = "~pbe_nc_%05d"
+
+
+def _nc_drop_clashes(plan, keep_names, extra_taken=None):
+    """plan（旧 → 新）から、行き先が重なる組・残る名前とぶつかる組を外す。
+    外すと旧の名前が残るので、ぶつかりが無くなるまで繰り返す。戻り値: 外した旧の名前の一覧"""
+    from collections import Counter
+    dropped = []
+    while True:
+        kept = set(keep_names) - set(plan)              # 変えない名前
+        cnt = Counter(plan.values())
+        bad = [o for o, n in plan.items()
+               if cnt[n] > 1 or n in kept or (extra_taken is not None and extra_taken(n, plan))]
+        if not bad:
+            return dropped
+        for o in bad:
+            plan.pop(o)
+        dropped.extend(bad)
+
+
+def _nc_bone_meshes(arm):
+    """このアーマチュアで変形するメッシュ（頂点グループを持つもの）"""
+    out = []
+    for o in bpy.data.objects:
+        if o.type != "MESH":
+            continue
+        if o.parent is arm or any(m.type == "ARMATURE" and m.object is arm for m in o.modifiers):
+            out.append(o)
+    return out
+
+
+def _nc_rename_bones(arm, root, plan):
+    """ボーンを plan（旧 → 新）のとおりに改名する。仮の名前を挟む 2 回で、入れ替わる名前もぶつけない。
+    頂点グループは Blender が連動して改名するが、連動しなかった分（行き先が残っていた等）は自分で直す"""
+    meshes = _nc_bone_meshes(arm)
+    steps = [{}, {}]
+    for k, (old, new) in enumerate(plan.items()):
+        tmp = _NC_TMP % k
+        steps[0][old] = tmp
+        steps[1][tmp] = new
+    for step in steps:
+        for a, b in step.items():
+            bone = arm.data.bones.get(a)
+            if bone is not None:
+                bone.name = b
+            for o in meshes:
+                vg = o.vertex_groups.get(a)
+                if vg is not None and o.vertex_groups.get(b) is None:
+                    vg.name = b
+    # 頂点グループの名前を文字で持つ所（モディファイア・シェイプキー）
+    for o in meshes:
+        for m in o.modifiers:
+            vgn = getattr(m, "vertex_group", None)
+            if vgn and vgn in plan:
+                m.vertex_group = plan[vgn]
+        keys = o.data.shape_keys
+        if keys is not None:
+            for kb in keys.key_blocks:
+                if kb.vertex_group in plan:
+                    kb.vertex_group = plan[kb.vertex_group]
+    # 表示枠（ボーン名を文字で持つ）
+    if root is not None:
+        for f in root.mmd_root.display_item_frames:
+            for d in f.data:
+                if d.type == "BONE" and d.name in plan:
+                    d.name = plan[d.name]
+
+
+def _nc_rename_objects(plan):
+    """オブジェクトを plan（オブジェクト → 新しい名前）のとおりに改名（仮の名前を挟む）"""
+    for k, o in enumerate(plan):
+        o.name = _NC_TMP % k
+    for o, new in plan.items():
+        o.name = new
+
+
+class MMDPBE_OT_name_convert(Operator):
+    bl_idname = "mmd_pbe.name_convert"
+    bl_label = "名前の変換"
+    bl_description = ("MMD 用の名前の欄と、Blender のボーン名・オブジェクト名を写し合う。"
+                      "左右は MMD では先頭の 左／右、Blender では末尾の _L／_R。"
+                      "剛体・ジョイントの並び順の番号（NNN_）は残す。"
+                      "同じ名前になる組は変えずに報告する")
+    bl_options = {"REGISTER", "UNDO"}
+
+    direction: EnumProperty(
+        name="向き",
+        items=[("TO_BLENDER", "MMD名 → Blender名", "MMD 用の名前の欄から、ボーン名・オブジェクト名を作る"),
+               ("TO_MMD", "Blender名 → MMD名", "ボーン名・オブジェクト名から、MMD 用の名前の欄を作る")],
+        default="TO_BLENDER")
+    scope: EnumProperty(
+        name="対象",
+        items=[("SELECTED", "選択", "いまのタブで選んだもの（ボーン・剛体・ジョイント）"),
+               ("MODEL", "モデル全体", "モデルのボーン・剛体・ジョイントすべて")],
+        default="SELECTED")
+
+    def _targets(self, context, s):
+        """(root, arm, bones, objects) を返す。bones はポーズボーン、objects は剛体・ジョイント"""
+        arm = _pmxe_armature(context)
+        ao = context.active_object
+        root = (_find_root(ao) if ao is not None else None) or (_find_root(arm) if arm is not None else None)
+        if root is None:
+            root = next((o for o in context.scene.objects if _mmd_type(o) == "ROOT"), None)
+        if root is not None:
+            model_mod, _rb, _mo = _import_mmd_tools_api()
+            if model_mod is not None:
+                arm = model_mod.FnModel.find_armature_object(root) or arm
+        bones, objs = [], []
+        if self.scope == "MODEL":
+            if arm is not None:
+                bones = [pb for pb in arm.pose.bones if not getattr(pb, "is_mmd_shadow_bone", False)]
+            objs = [o for o in context.scene.objects
+                    if _mmd_type(o) in ("RIGID_BODY", "JOINT") and (root is None or _find_root(o) is root)]
+            return root, arm, bones, objs
+        mode = s.pmxe_mode
+        if mode == "BONE" and arm is not None:
+            names = [it.name for it in s.pmxe_bones if it.select]
+            bones = [arm.pose.bones[n] for n in names if n in arm.pose.bones
+                     and not getattr(arm.pose.bones[n], "is_mmd_shadow_bone", False)]
+        elif mode in ("RIGID", "JOINT"):
+            objs = _checked_or_selected(context, "RIGID_BODY" if mode == "RIGID" else "JOINT")
+        return root, arm, bones, objs
+
+    @staticmethod
+    def _mmd_prop(o):
+        return o.mmd_rigid if _mmd_type(o) == "RIGID_BODY" else o.mmd_joint
+
+    def execute(self, context):
+        from .utils import mmd_name_to_blender, blender_name_to_mmd
+        from .ops_ap_frames import _ap_order_base, _AP_ORDER_PREFIX_RE
+        s = context.scene.mmd_pbe
+        if self.scope == "SELECTED" and s.pmxe_mode not in ("BONE", "RIGID", "JOINT"):
+            self.report({"WARNING"}, "ボーン・剛体・ジョイントのタブで使ってください")
+            return {"CANCELLED"}
+        root, arm, bones, objs = self._targets(context, s)
+        if not bones and not objs:
+            self.report({"WARNING"}, "対象がありません（一覧でチェックするか、モデル全体を選んでください）")
+            return {"CANCELLED"}
+        attr = "name_j" if s.nc_field == "J" else "name_e"
+        english = s.nc_field == "E"
+        changed, skipped = 0, []
+
+        # 並び順の番号（NNN_）。番号の無い名前は ""
+        def prefix_of(o):
+            base = _ap_order_base(o)
+            m = _AP_ORDER_PREFIX_RE.match(o.name)
+            return m.group(0) if (m and base != o.name) else ""
+
+        if self.direction == "TO_BLENDER":
+            # ---- ボーン ----
+            if bones:
+                edit = arm.mode == "EDIT"
+                if edit:
+                    bpy.ops.object.mode_set(mode="POSE")      # 編集中は edit_bones が実体なので抜ける
+                plan = {}
+                for pb in bones:
+                    src = getattr(pb.mmd_bone, attr, "")
+                    new = mmd_name_to_blender(src, s.nc_sep, english) if src else ""
+                    if new and new != pb.name:
+                        plan[pb.name] = new
+                # 付与用の補助ボーンも新しい名前に（mmd_tools は「_dummy_」「_shadow_」＋ボーン名で探す）
+                for old, new in list(plan.items()):
+                    for pre in ("_dummy_", "_shadow_"):
+                        if pre + old in arm.pose.bones:
+                            plan[pre + old] = pre + new
+                vg_names = set()
+                for o in _nc_bone_meshes(arm):
+                    vg_names.update(o.vertex_groups.keys())
+                # 頂点グループだけが先にある名前（ボーンが無い）へは変えない。連動されずウェイトがずれる
+                stray = lambda n, p: n in vg_names and n not in p and n not in arm.pose.bones
+                skipped += [n for n in _nc_drop_clashes(plan, arm.pose.bones.keys(), stray)
+                            if not n.startswith(("_dummy_", "_shadow_"))]
+                # 補助ボーンだけ残った組は外す（本体が変わらないなら補助も変えない）
+                for k in [k for k in plan if k.startswith(("_dummy_", "_shadow_"))]:
+                    body = k.split("_", 2)[2]
+                    if body not in plan:
+                        plan.pop(k)
+                _nc_rename_bones(arm, root, plan)
+                changed += sum(1 for k in plan if not k.startswith(("_dummy_", "_shadow_")))
+                if edit:
+                    bpy.ops.object.mode_set(mode="EDIT")
+                # 一覧の表示名
+                for it in s.pmxe_bones:
+                    if it.name in plan:
+                        it.name = plan[it.name]
+            # ---- 剛体・ジョイント ----
+            if objs:
+                plan = {}
+                for o in objs:
+                    src = getattr(self._mmd_prop(o), attr, "")
+                    if not src:
+                        continue
+                    new = prefix_of(o) + mmd_name_to_blender(src, s.nc_sep, english)
+                    if new != o.name:
+                        plan[o.name] = new
+                skipped += _nc_drop_clashes(plan, bpy.data.objects.keys())
+                _nc_rename_objects({bpy.data.objects[k]: v for k, v in plan.items()})
+                changed += len(plan)
+        else:
+            # ---- ボーン: 名前 → MMD の欄。ボーンの名前（日・英）は重ならないようにする ----
+            if bones:
+                plan = {}
+                for pb in bones:
+                    new = blender_name_to_mmd(pb.name, english)
+                    if new and new != getattr(pb.mmd_bone, attr):
+                        plan[pb.name] = new
+                others = [getattr(pb.mmd_bone, attr) for pb in arm.pose.bones
+                          if pb.name not in plan and not getattr(pb, "is_mmd_shadow_bone", False)]
+                taken = lambda n, p: n in others
+                skipped += _nc_drop_clashes(plan, [], taken)
+                for name, new in plan.items():
+                    setattr(arm.pose.bones[name].mmd_bone, attr, new)
+                changed += len(plan)
+            # ---- 剛体・ジョイント: 番号（NNN_）を外した名前 → MMD の欄（同じ名前は MMD でも使える）----
+            for o in objs:
+                new = blender_name_to_mmd(_ap_order_base(o), english)
+                mp = self._mmd_prop(o)
+                if new and new != getattr(mp, attr):
+                    setattr(mp, attr, new)
+                    changed += 1
+
+        for it in s.items:
+            if it.obj is not None:
+                it.name = it.obj.name
+        _tag_redraw_view3d()
+        msg = "%d 件の名前を変えました" % changed
+        if skipped:
+            msg += "。同じ名前になるため変えなかった %d 件: %s" % (
+                len(skipped), "、".join(skipped[:6]) + ("…" if len(skipped) > 6 else ""))
+            self.report({"WARNING"}, msg)
+        else:
+            self.report({"INFO"}, msg)
+        return {"FINISHED"}
+
+
 class MMDPBE_OT_set_display_children(Operator):
     bl_idname = "mmd_pbe.set_display_children"
     bl_label = "表示先を各自の子ボーンへ設定"
@@ -4710,4 +4950,5 @@ classes = (
     MMDPBE_OT_pmxe_bone_panel,
     MMDPBE_OT_load_active,
     MMDPBE_OT_rename,
+    MMDPBE_OT_name_convert,
 )
