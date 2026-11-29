@@ -7,7 +7,7 @@
       "id": "mmd_setup_studio",
       "name": "MMD Setup Studio",
       "tagline": "Set up MMD models: physics, bones, morphs and a live viewer",
-      "version": "4.293.0",
+      "version": "4.294.0",
       "type": "add-on",
       "maintainer": "ojichama",
       "license": [
@@ -26,16 +26,16 @@
       "platforms": [
         "macos-arm64"
       ],
-      "archive_url": "./mmd_setup_studio-4.293.0-macos-arm64.zip",
-      "archive_size": 3527306,
-      "archive_hash": "sha256:f0201201bb8b412d31200ffa03b124e7345488f7a869e7d1ebeb3a7d3ec40e4b"
+      "archive_url": "./mmd_setup_studio-4.294.0-macos-arm64.zip",
+      "archive_size": 3533143,
+      "archive_hash": "sha256:5f8db98be31c2c0ba86774473f7b83c010567bafc24f201b46d520cd8fa79661"
     },
     {
       "schema_version": "1.0.0",
       "id": "mmd_setup_studio",
       "name": "MMD Setup Studio",
       "tagline": "Set up MMD models: physics, bones, morphs and a live viewer",
-      "version": "4.293.0",
+      "version": "4.294.0",
       "type": "add-on",
       "maintainer": "ojichama",
       "license": [
@@ -54,9 +54,9 @@
       "platforms": [
         "windows-x64"
       ],
-      "archive_url": "./mmd_setup_studio-4.293.0-windows-x64.zip",
-      "archive_size": 3454368,
-      "archive_hash": "sha256:1755b031f2a6b5ec4c0e5edb00d06a55e9b28a3830780438b1fe0ccad5600906"
+      "archive_url": "./mmd_setup_studio-4.294.0-windows-x64.zip",
+      "archive_size": 3461695,
+      "archive_hash": "sha256:fedc797440e32b861cbbff55e841d5d49c12c3c0931c6717cd3c4453744b464c"
     }
   ]
 }
