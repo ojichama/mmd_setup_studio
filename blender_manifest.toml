@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "mmd_setup_studio"
-version = "4.292.0"
+version = "4.293.0"
 name = "MMD Setup Studio"
 tagline = "Set up MMD models: physics, bones, morphs and a live viewer"
 maintainer = "ojichama"

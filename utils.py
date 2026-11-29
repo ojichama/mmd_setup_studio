@@ -2107,8 +2107,11 @@ def _pmxe_bone_index_update(self, context):
         return
     name = s.pmxe_bones[i].name
     arm = _pmxe_armature(context)
-    if arm is None or name not in arm.data.bones:
+    if arm is None:
         return
+    # 有無は _pmxe_set_active がモードに合わせて見る。編集モードで複製したばかりのボーンは
+    # data.bones にまだ無いので、data.bones で確かめるとアクティブが前のボーンに残り、
+    # 一覧の同期がそのボーンを選び直して 2 本選ばれていた
     _pmxe_set_active(arm, name)
     _tag_redraw_view3d()
 
