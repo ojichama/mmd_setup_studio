@@ -478,6 +478,7 @@ float4 @G@_PS(VS_OUTPUT IN, uniform bool selfShadow) : COLOR0 {
 
 @M_ALBEDO@    // 明暗: 光の向きと法線から 0（影）〜1（光）。
     float facing = dot(N, L) * 0.5 + 0.5;
+    float sdfAmount = 0.0; // SDF が明暗を決めている割合（顔の SDF 影が書く）
 @M_FACING@    float softAt = @G@_ShadeSoft; // 境目のやわらかさ
     float edgeAt = 0.0;
     float edgeCut = 1.0; // 影の縁の色を残す割合（「縁の途切れ」が書き換える）

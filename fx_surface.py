@@ -9,7 +9,7 @@ fx_shader.py が .fx に組み込み、ビューアは tools/gen_fx_templates.py
     ベクトルの pow・max・smoothstep、スカラーからベクトルへの代入（float3 x = 0.5）は使わない。
   - 値は @G@_項目名、画像は「@T_項目名@ 座標)」と書く（括弧は閉じるほうだけ）。
   - 使ってよい変数: L（光へ）, V（カメラへ）, N（法線）, P（位置）, uv, albedo（rgba）, facing, lit, open,
-    dark, color, softAt（境目のやわらかさ）, edgeAt（影の縁の色を足す所）, edgeCut（影の縁の色を残す割合。1 そのまま、0 消す）, toward（N と V の内積）, seenN（カメラから見た法線の横と縦）, maskA, maskB, specColor, lookTime。
+    dark, color, softAt（境目のやわらかさ）, edgeAt（影の縁の色を足す所）, edgeCut（影の縁の色を残す割合。1 そのまま、0 消す）, toward（N と V の内積）, sdfAmount（SDF が明暗を決めている割合。顔の SDF 影の割合が書く）, seenN（カメラから見た法線の横と縦）, maskA, maskB, specColor, lookTime。
     どれを書き換えてよいかは、入る場所（marker）で決まる。
   - 1 つの文は { } で囲まれる。中で作った変数は外へ出ない。
 """
@@ -139,6 +139,7 @@ FIELDS = (
     ("sdf_side", "f", 0.06, 0.005, 0.5),
     ("sdf_vert", "f", 0.0, 0.0, 1.0),
     ("sdf_blank", "b", False, 0, 1),
+    ("sdf_normal", "f", 0.0, 0.0, 1.0),       # SDF が明暗を決める所で、法線から決まる境目の柔らかさを無視する量
 )
 
 # 画像と文字の項目。(名前, ADDRESS。空なら画像ではない文字)
@@ -373,7 +374,40 @@ float @G@_blushAmount : CONTROLOBJECT < string name = "(self)"; string item = "@
     albedo.rgb *= lerp(float3(1.0, 1.0, 1.0), float3(0.86, 0.83, 0.82), @G@_wet_strength * maskA.r);
 """),
     # ---- FACING: facing を書き換える ----
-    Block("顔の SDF 影", "FACING", (("sdf_texture", "set"), ("sdf_strength", ">0")), """\
+    Block("顔の SDF 影の割合", "FACING", (("sdf_texture", "set"), ("sdf_strength", ">0")), """    // SDF が明暗を決める割合だけを先に出す（平らな所ほどぼかすが使う。SDF の影そのものは、境目の柔らかさが決まったあとで出す）。
+    float4 sdfSeenH = @T_sdf_texture@ uv);
+    float4 sdfSeenT = @T_sdf_texture@ float2(1.0 - uv.x, uv.y));
+    float sdfSeen0 = max(sdfSeenH.r, sdfSeenH.g);
+    if (@G@_sdf_mode > 4.5)
+        sdfSeen0 = max(max(sdfSeenH.r, sdfSeenH.g), max(sdfSeenT.r, sdfSeenT.g));
+    else if (@G@_sdf_mode > 3.5)
+        sdfSeen0 = max(sdfSeenH.a, sdfSeenT.a);
+    else if (@G@_sdf_mode > 0.5 && @G@_sdf_mode < 1.5)
+        sdfSeen0 = max(sdfSeenH.r, sdfSeenT.r);
+    sdfAmount = @G@_sdf_strength;
+    if (@G@_sdf_blank > 0.5)
+        sdfAmount *= saturate(sdfSeen0 * 40.0);
+"""),
+    # ---- SOFT: softAt（境目のやわらかさ）を書き換える ----
+    Block("平らな所ほどぼかす", "SOFT", (("soft_curve", ">0"),), """\
+    float bend = length(fwidth(N)) / max(length(fwidth(P)), 0.00001);
+    // SDF が明暗を決める所では、法線の曲がり具合を「法線を無視する量」だけ使わない
+    //（法線を平らにした顔では、顔じゅうが「平ら」になって、SDF の影がぼけて薄れる）。
+    float bendUse = 1.0 - sdfAmount * @G@_sdf_normal;
+    softAt = lerp(softAt, @G@_soft_max, saturate(1.1 - bend * 0.3) * @G@_soft_curve * bendUse);
+"""),
+    Block("縁の途切れ", "SOFT", (("sss_break", ">0"),), """\
+    float cut1 = lookNoise2(uv * @G@_sss_break_scale + float2(3.1, 7.7)) * 0.65 + lookNoise2(uv * @G@_sss_break_scale * 2.7 + float2(5.3, 2.9)) * 0.35;
+    edgeCut = lerp(1.0, smoothstep(0.0, 1.0, saturate((cut1 - @G@_sss_break * 0.58) * 4.0 + 0.5)), saturate(@G@_sss_break * 4.0));
+"""),
+    Block("ぼかしのむら", "SOFT", (("soft_vary", ">0"),), """\
+    float patch1 = lookNoise2(uv * @G@_soft_vary_scale) * 0.7 + lookNoise2(uv * @G@_soft_vary_scale * 2.3 + float2(5.2, 1.3)) * 0.3;
+    softAt = lerp(softAt, @G@_soft_max, saturate((patch1 - 0.36) * 3.6) * @G@_soft_vary);
+"""),
+    Block("ぼかしの画像", "SOFT", (("soft_texture", "set"),), """\
+    softAt = lerp(softAt, @G@_soft_max, (@T_soft_texture@ uv).r));
+"""),
+    Block("顔の SDF 影", "SOFT", (("sdf_texture", "set"), ("sdf_strength", ">0")), """\
     float3 sdfF = @G@_sdfFront;
     float3 sdfU = @G@_sdfUp;
     float3 sdfR = @G@_sdfRight;
@@ -382,7 +416,9 @@ float @G@_blushAmount : CONTROLOBJECT < string name = "(self)"; string item = "@
     float sdfSeen = max(sdfHere.r, sdfHere.g);
     // 画像の値の段（1/255 刻み）が、ぼかした影では縞に見える。まわりの 40 か所の、値の近い所をならす。
     // 影の境目をぼかすほど、広く、値の離れた所までならすので、影の形（鼻・まぶた・顔の中央の線）も一緒にぼける。
-    float sdfBlur = @G@_ShadeSoft * 0.5;
+    // 境目の柔らかさは、ぼかしのむら・ぼかしの画像・平らな所ほどぼかすを入れたあとの、この場所の値（softAt）を使う
+    //（グループの値だけを見ると、むらでぼかした所の SDF がならされず、値の細かい凸凹が筋になって見える）。
+    float sdfBlur = softAt * 0.5;
     float sdfReach = min(0.03 + 0.35 * sdfBlur, 0.1);
     float sdfRange = 1.0 / (0.012 + 0.3 * sdfBlur + 40.0 * sdfBlur * sdfBlur);
     float4 sdfSumH = sdfHere * 0.001, sdfSumT = sdfThere * 0.001;
@@ -407,8 +443,12 @@ float @G@_blushAmount : CONTROLOBJECT < string name = "(self)"; string item = "@
         sdfAllT += sdfWb;
     }
     float4 sdfRawH = sdfHere, sdfRawT = sdfThere;
-    sdfHere = sdfSumH / sdfAllH;
-    sdfThere = sdfSumT / sdfAllT;
+    // ならして動かすのは、くっきりした影では段 1.5 つ分まで。値の急に変わる所（頬の三角・顔の中央の線）では、
+    // 混ぜる点の組が画素ごとに入れ替わって値が揺れ、境目がギザギザになる。ぼかすほど、今までどおり大きく動かす。
+    float sdfLimit = 0.006 + 400.0 * sdfBlur * sdfBlur * sdfBlur;
+    float4 sdfLimit4 = float4(sdfLimit, sdfLimit, sdfLimit, sdfLimit);
+    sdfHere = sdfRawH + clamp(sdfSumH / sdfAllH - sdfRawH, -sdfLimit4, sdfLimit4);
+    sdfThere = sdfRawT + clamp(sdfSumT / sdfAllT - sdfRawT, -sdfLimit4, sdfLimit4);
     float lightUp = dot(L, sdfU);
     float lightRight = dot(L, sdfR);
     float sdfK = saturate(lightRight / @G@_sdf_side * 0.5 + 0.5);
@@ -456,25 +496,9 @@ static float3 @G@_sdfUp = @G@_sdfFound ? normalize(@G@_sdfHead[1].xyz) : float3(
 static float3 @G@_sdfRight = @G@_sdfFound ? -normalize(@G@_sdfHead[0].xyz) : float3(-1.0, 0.0, 0.0);
 static float3 @G@_sdfCenter = @G@_sdfHead[3].xyz;
 """),
-    Block("凹みの影", "FACING", (("mask_texture", "set"), ("ao_strength", ">0")), """\
+    Block("凹みの影", "SOFT", (("mask_texture", "set"), ("ao_strength", ">0")), """\
     facing -= (1.0 - maskA.b) * 0.6 * @G@_ao_strength;
     albedo.rgb *= lerp(1.0, 0.5 + 0.5 * maskA.b, @G@_ao_strength * @G@_ao_dark);
-"""),
-    # ---- SOFT: softAt（境目のやわらかさ）を書き換える ----
-    Block("平らな所ほどぼかす", "SOFT", (("soft_curve", ">0"),), """\
-    float bend = length(fwidth(N)) / max(length(fwidth(P)), 0.00001);
-    softAt = lerp(softAt, @G@_soft_max, saturate(1.1 - bend * 0.3) * @G@_soft_curve);
-"""),
-    Block("縁の途切れ", "SOFT", (("sss_break", ">0"),), """\
-    float cut1 = lookNoise2(uv * @G@_sss_break_scale + float2(3.1, 7.7)) * 0.65 + lookNoise2(uv * @G@_sss_break_scale * 2.7 + float2(5.3, 2.9)) * 0.35;
-    edgeCut = lerp(1.0, smoothstep(0.0, 1.0, saturate((cut1 - @G@_sss_break * 0.58) * 4.0 + 0.5)), saturate(@G@_sss_break * 4.0));
-"""),
-    Block("ぼかしのむら", "SOFT", (("soft_vary", ">0"),), """\
-    float patch1 = lookNoise2(uv * @G@_soft_vary_scale) * 0.7 + lookNoise2(uv * @G@_soft_vary_scale * 2.3 + float2(5.2, 1.3)) * 0.3;
-    softAt = lerp(softAt, @G@_soft_max, saturate((patch1 - 0.36) * 3.6) * @G@_soft_vary);
-"""),
-    Block("ぼかしの画像", "SOFT", (("soft_texture", "set"),), """\
-    softAt = lerp(softAt, @G@_soft_max, (@T_soft_texture@ uv).r));
 """),
     # ---- LITMASK: lit を書き換える（落ち影を重ねる前）----
     Block("片ぼかし", "LITMASK", (("fade_strength", ">0"),), """\
