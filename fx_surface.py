@@ -42,6 +42,7 @@ FIELDS = (
     ("fade_width", "f", 0.3, 0.02, 1.0),
     ("paint_strength", "f", 1.0, 0.0, 1.0),
     ("cast_soft", "f", 0.0, 0.0, 1.0),
+    ("sss_cast", "f", 1.0, 0.0, 1.0),        # 影の縁の色を、落ち影・落とす影の縁にも付ける量（0 で顔の明暗の境目だけ）
     # 凹凸
     ("normal_strength", "f", 1.0, 0.0, 2.0),
     ("normal_flip", "b", False, 0, 1),
@@ -144,6 +145,7 @@ FIELDS = (
     ("sdf_vert", "f", 0.0, 0.0, 1.0),
     ("sdf_blank", "b", False, 0, 1),
     ("sdf_normal", "f", 0.0, 0.0, 1.0),       # SDF が明暗を決める所で、法線から決まる境目の柔らかさを無視する量
+    ("sdf_smooth", "f", 0.0, 0.0, 1.0),       # SDF をならす量（0 で画像をそのまま読む。8 ビットの段が縞に見える画像だけ上げる）
 )
 
 # 画像と文字の項目。(名前, ADDRESS。空なら画像ではない文字)
@@ -291,6 +293,56 @@ float lookSdfAngle(float3 F, float3 H) {
     float size = length(H);
     return acos(clamp(dot(H, F) / max(size, 0.0001), -1.0, 1.0)) / 3.14159265 * saturate(size * 20.0);
 }
+// 影の板の「照明を受ける」: 板が、自分のグループの明暗で影になる所なら 1、光の当たる所なら 0。
+// 明暗は法線と光の向き、SDF の画像があれば顔の SDF 影と同じ式（ならし・上下の光・平らな所のぼかしは使わない）。
+// sdfH・sdfT は、その場所と左右を返した場所の SDF の画像の値。F・U・R・C は顔の前・上・キャラの右・頭の位置。
+// a は (入れ方, 値の種類, 左右を入れ替える, 正面のなじませ)、b は (影の来る早さ, 強度, 真っ黒な所は普通の影, 影の範囲)。
+// c は (決め方, 出し始める角度)。決め方 1 は「光の角度（左右）」: 顔の中心から見てキャラの右にある所は、光が左から
+// 角度より大きく回り込んだときだけ影（左にある所は、その逆）。SDF の画像も法線も使わない。
+float lookPlateDark(float3 N, float3 L, float3 P, float hasSdf, float4 sdfH, float4 sdfT, float3 F, float3 U, float3 R, float3 C,
+                    float4 a, float4 b, float2 c) {
+    // 横から回り込んだ量は、光の向きそのままで測る（真上・真下の光は横へ回っていないので、左右とも影にしない）。
+    float3 flatLight = L - U * dot(L, U);
+    if (c.x > 0.5) {
+        float plateSide = dot(P - C, R) >= 0.0 ? 1.0 : -1.0;
+        return plateSide * dot(flatLight, R) < -sin(radians(c.y)) ? 1.0 : 0.0;
+    }
+    // グループの明暗で決めるときも、真上・真下から 10 度までの光では影にしない（左右の判定が決まらず、両側に出る）。
+    if (length(flatLight) < 0.17)
+        return 0.0;
+    float facing = dot(N, L) * 0.5 + 0.5;
+    if (hasSdf > 0.5) {
+        float k = saturate(dot(L, R) / a.w * 0.5 + 0.5);
+        if (a.z > 0.5)
+            k = 1.0 - k;
+        float fromLeft = sdfH.r;
+        float fromRight = sdfH.g;
+        float seen = max(sdfH.r, sdfH.g);
+        if (a.x > 4.5) {
+            fromLeft = (sdfH.r + sdfH.g) * 0.5;
+            fromRight = (sdfT.r + sdfT.g) * 0.5;
+            seen = max(max(sdfH.r, sdfH.g), max(sdfT.r, sdfT.g));
+        } else if (a.x > 3.5) {
+            fromLeft = sdfH.a;
+            fromRight = sdfT.a;
+            seen = max(sdfH.a, sdfT.a);
+        } else if (a.x > 2.5) {
+            float across = saturate(dot(P - C, R) * 20.0 + 0.5);
+            fromLeft = lerp(sdfH.r, sdfH.g, across);
+            fromRight = lerp(sdfH.g, sdfH.r, across);
+        } else if (a.x > 0.5 && a.x < 1.5) {
+            fromRight = sdfT.r;
+            seen = max(sdfH.r, sdfT.r);
+        }
+        float side = lerp(lookSdfValue(fromLeft, a.y), lookSdfValue(fromRight, a.y), k);
+        float plateSign = side - lookSdfAngle(F, L - U * dot(L, U)) - b.x;
+        float use = b.y;
+        if (b.z > 0.5)
+            use *= saturate(seen * 40.0);
+        facing = lerp(facing, 0.5 + plateSign, use);
+    }
+    return facing < b.w ? 1.0 : 0.0;
+}
 // 瞳の中心から見た位置（半径 1）。瞳が 2 つあるときは、近いほうの中心を使う。
 // mode: 0 1 つ、1 2 つ（u = 0.5 で左右対称）、2 2 つ（2 つ目の中心は u2, v2）。
 float2 lookEye(float2 uv, float u, float v, float radius, float mode, float u2, float v2) {
@@ -418,46 +470,50 @@ float @G@_blushAmount : CONTROLOBJECT < string name = "(self)"; string item = "@
     float4 sdfHere = @T_sdf_texture@ uv);
     float4 sdfThere = @T_sdf_texture@ float2(1.0 - uv.x, uv.y));
     float sdfSeen = max(sdfHere.r, sdfHere.g);
-    // 画像の値の段（1/255 刻み）が、ぼかした影では縞に見える。まわりの 40 か所の、値の近い所をならす。
-    // 影の境目をぼかすほど、広く、値の離れた所までならすので、影の形（鼻・まぶた・顔の中央の線）も一緒にぼける。
-    // 境目の柔らかさは、ぼかしのむら・ぼかしの画像・平らな所ほどぼかすを入れたあとの、この場所の値（softAt）を使う
-    //（グループの値だけを見ると、むらでぼかした所の SDF がならされず、値の細かい凸凹が筋になって見える）。
-    float sdfBlur = softAt * 0.5;
-    float sdfReach = min(0.03 + 0.35 * sdfBlur, 0.1);
-    float sdfRange = 1.0 / (0.012 + 0.3 * sdfBlur + 40.0 * sdfBlur * sdfBlur);
-    float4 sdfSumH = sdfHere * 0.001, sdfSumT = sdfThere * 0.001;
-    float4 sdfAllH = float4(0.001, 0.001, 0.001, 0.001), sdfAllT = sdfAllH;
-    // この場所（H）と、左右を返した場所（T）は、別々の回し方でならす（一緒に回すと、ほかの質感と重ねたときに
-    // ps_3_0 の一時レジスタが足りなくなる）。真っ黒な所（顔の外）は混ぜない。
-    for (int sdfI = 0; sdfI < 40; sdfI++) {
-        float sdfPart = (float(sdfI) + 0.5) / 40.0;
-        float sdfTurn = float(sdfI) * 2.39996;
-        float4 sdfA = @TG_sdf_texture@ uv + float2(cos(sdfTurn), sin(sdfTurn)) * (sqrt(sdfPart) * sdfReach), LOOK_GRAD(sdfReach * 0.095));
-        float4 sdfDa = (sdfA - sdfHere) * sdfRange;
-        float4 sdfWa = saturate(1.0 - sdfDa * sdfDa * 0.25);
-        float sdfMa = saturate((@G@_sdf_mode > 3.5 && @G@_sdf_mode < 4.5 ? sdfA.a : max(max(sdfA.r, sdfA.g), sdfA.b)) * 40.0);
-        sdfWa *= sdfWa * (exp(-2.0 * sdfPart) * sdfMa);
-        sdfSumH += sdfA * sdfWa;
-        sdfAllH += sdfWa;
-    }
-    for (int sdfJ = 0; sdfJ < 40; sdfJ++) {
-        float sdfPart = (float(sdfJ) + 0.5) / 40.0;
-        float sdfTurn = float(sdfJ) * 2.39996;
-        float4 sdfB = @TG_sdf_texture@ float2(1.0 - uv.x, uv.y) + float2(cos(sdfTurn), sin(sdfTurn)) * (sqrt(sdfPart) * sdfReach), LOOK_GRAD(sdfReach * 0.095));
-        float4 sdfDb = (sdfB - sdfThere) * sdfRange;
-        float4 sdfWb = saturate(1.0 - sdfDb * sdfDb * 0.25);
-        float sdfMb = saturate((@G@_sdf_mode > 3.5 && @G@_sdf_mode < 4.5 ? sdfB.a : max(max(sdfB.r, sdfB.g), sdfB.b)) * 40.0);
-        sdfWb *= sdfWb * (exp(-2.0 * sdfPart) * sdfMb);
-        sdfSumT += sdfB * sdfWb;
-        sdfAllT += sdfWb;
-    }
     float4 sdfRawH = sdfHere, sdfRawT = sdfThere;
-    // ならして動かすのは、くっきりした影では段 1.5 つ分まで。値の急に変わる所（頬の三角・顔の中央の線）では、
-    // 混ぜる点の組が画素ごとに入れ替わって値が揺れ、境目がギザギザになる。ぼかすほど、今までどおり大きく動かす。
-    float sdfLimit = 0.006 + 400.0 * sdfBlur * sdfBlur * sdfBlur;
-    float4 sdfLimit4 = float4(sdfLimit, sdfLimit, sdfLimit, sdfLimit);
-    sdfHere = sdfRawH + clamp(sdfSumH / sdfAllH - sdfRawH, -sdfLimit4, sdfLimit4);
-    sdfThere = sdfRawT + clamp(sdfSumT / sdfAllT - sdfRawT, -sdfLimit4, sdfLimit4);
+    // 「SDF をならす」（既定は切）。切ると、画像をそのまま読む（境目は、画像の値どおりになめらか）。
+    // 入れると、まわりの値の近い所をならす（8 ビットの段が縞に見える画像向け）。ならす量はこの値を掛ける。
+    if (@G@_sdf_smooth > 0.0) {
+        // 画像の値の段（1/255 刻み）が、ぼかした影では縞に見える。まわりの 40 か所の、値の近い所をならす。
+        // 影の境目をぼかすほど、広く、値の離れた所までならすので、影の形（鼻・まぶた・顔の中央の線）も一緒にぼける。
+        // 境目の柔らかさは、ぼかしのむら・ぼかしの画像・平らな所ほどぼかすを入れたあとの、この場所の値（softAt）を使う
+        //（グループの値だけを見ると、むらでぼかした所の SDF がならされず、値の細かい凸凹が筋になって見える）。
+        float sdfBlur = softAt * 0.5;
+        float sdfReach = min(0.03 + 0.35 * sdfBlur, 0.1);
+        float sdfRange = 1.0 / (0.012 + 0.3 * sdfBlur + 40.0 * sdfBlur * sdfBlur);
+        float4 sdfSumH = sdfHere * 0.001, sdfSumT = sdfThere * 0.001;
+        float4 sdfAllH = float4(0.001, 0.001, 0.001, 0.001), sdfAllT = sdfAllH;
+        // この場所（H）と、左右を返した場所（T）は、別々の回し方でならす（一緒に回すと、ほかの質感と重ねたときに
+        // ps_3_0 の一時レジスタが足りなくなる）。真っ黒な所（顔の外）は混ぜない。
+        for (int sdfI = 0; sdfI < 40; sdfI++) {
+            float sdfPart = (float(sdfI) + 0.5) / 40.0;
+            float sdfTurn = float(sdfI) * 2.39996;
+            float4 sdfA = @TG_sdf_texture@ uv + float2(cos(sdfTurn), sin(sdfTurn)) * (sqrt(sdfPart) * sdfReach), LOOK_GRAD(sdfReach * 0.095));
+            float4 sdfDa = (sdfA - sdfHere) * sdfRange;
+            float4 sdfWa = saturate(1.0 - sdfDa * sdfDa * 0.25);
+            float sdfMa = saturate((@G@_sdf_mode > 3.5 && @G@_sdf_mode < 4.5 ? sdfA.a : max(max(sdfA.r, sdfA.g), sdfA.b)) * 40.0);
+            sdfWa *= sdfWa * (exp(-2.0 * sdfPart) * sdfMa);
+            sdfSumH += sdfA * sdfWa;
+            sdfAllH += sdfWa;
+        }
+        for (int sdfJ = 0; sdfJ < 40; sdfJ++) {
+            float sdfPart = (float(sdfJ) + 0.5) / 40.0;
+            float sdfTurn = float(sdfJ) * 2.39996;
+            float4 sdfB = @TG_sdf_texture@ float2(1.0 - uv.x, uv.y) + float2(cos(sdfTurn), sin(sdfTurn)) * (sqrt(sdfPart) * sdfReach), LOOK_GRAD(sdfReach * 0.095));
+            float4 sdfDb = (sdfB - sdfThere) * sdfRange;
+            float4 sdfWb = saturate(1.0 - sdfDb * sdfDb * 0.25);
+            float sdfMb = saturate((@G@_sdf_mode > 3.5 && @G@_sdf_mode < 4.5 ? sdfB.a : max(max(sdfB.r, sdfB.g), sdfB.b)) * 40.0);
+            sdfWb *= sdfWb * (exp(-2.0 * sdfPart) * sdfMb);
+            sdfSumT += sdfB * sdfWb;
+            sdfAllT += sdfWb;
+        }
+        // ならして動かすのは、くっきりした影では段 1.5 つ分まで。値の急に変わる所（頬の三角・顔の中央の線）では、
+        // 混ぜる点の組が画素ごとに入れ替わって値が揺れ、境目がギザギザになる。ぼかすほど、今までどおり大きく動かす。
+        float sdfLimit = (0.006 + 400.0 * sdfBlur * sdfBlur * sdfBlur) * @G@_sdf_smooth;
+        float4 sdfLimit4 = float4(sdfLimit, sdfLimit, sdfLimit, sdfLimit);
+        sdfHere = sdfRawH + clamp(sdfSumH / sdfAllH - sdfRawH, -sdfLimit4, sdfLimit4);
+        sdfThere = sdfRawT + clamp(sdfSumT / sdfAllT - sdfRawT, -sdfLimit4, sdfLimit4);
+    }
     float lightUp = dot(L, sdfU);
     float lightRight = dot(L, sdfR);
     float sdfK = saturate(lightRight / @G@_sdf_side * 0.5 + 0.5);
@@ -495,6 +551,9 @@ float @G@_blushAmount : CONTROLOBJECT < string name = "(self)"; string item = "@
     float sdfUse = @G@_sdf_strength;
     if (@G@_sdf_blank > 0.5)
         sdfUse *= saturate(sdfSeen * 40.0);
+    // 真上・真下に近い光では、左右のどちらの影かが決まらない（横向きの成分が小さく、向きが揺れる）。
+    // SDF を薄めて、ふつうの明暗に戻す（真上・真下から約 14 度で SDF が消え始め、約 6 度で無くなる）。
+    sdfUse *= saturate((length(L - sdfU * lightUp) - 0.1) * 6.6667);
     facing = lerp(facing, 0.5 + sdfSign, sdfUse);
 """, """\
 // 頭のボーンから、顔の前・上・キャラの右（MMD のモデルは -Z を向いている）。

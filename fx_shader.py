@@ -71,6 +71,10 @@ _BASE_FIELDS = (
     ("fake_gap", "f", 0.05, 0.0, 2.0),        # これより手前にある物だけを影にする（MMD の長さ。自分自身の影を防ぐ）
     ("fake_hide", "b", False, 0, 1),          # 見せない（落とす影の形だけに使う。これだけで影を落とす側になる）
     ("fake_alpha", "f", 0.01, 0.0, 1.0),      # 見せない材質の形: 画像のアルファがこれより薄い所は、影にしない
+    ("fake_light", "b", False, 0, 1),         # 影を落とす材質が照明を受ける（自分のグループの明暗で光の当たる所は、影にしない）
+    ("fake_light_shift", "f", 0.0, -0.5, 0.5), # 照明を受けるときの、影の出やすさ（影の範囲に足す。正で影が広く出る）
+    ("fake_light_mode", "i", 0, 0, 1),        # 照明の決め方: 0 グループの明暗（SDF）/ 1 光の角度（左右）
+    ("fake_light_angle", "f", 10.0, 0.0, 80.0), # 光の角度で決めるとき、影を出し始める角度（度。正面から横へ）
     ("fake_front", "f", 0.0, 0.0, 1.0),       # 受ける側: 顔の横を向いた面で影を消す量（こめかみ・耳で影が引き伸びるのを防ぐ）
     ("plane_shadow", "b", False, 0, 1),       # 影の板として重ねる（乗算）。板の形のまま、下の色に影色を掛ける
 )
@@ -507,7 +511,8 @@ float4 @G@_PS(VS_OUTPUT IN, uniform bool selfShadow) : COLOR0 {
     float specPower = @SPEC_POWER@;
     float shine = pow(max(dot(N, normalize(L + V)), 0.0), max(specPower * @G@_SpecPower, 0.01));
     shine = lerp(shine, smoothstep(0.45, 0.55, shine), @G@_SpecToon);
-    color += specColor * (shine * @G@_SpecScale);
+    // 顔の SDF 影が明暗を決める所では、影の側のハイライトを消す（SDF の割合の分だけ。SDF の無いグループは今までどおり）。
+    color += specColor * (shine * @G@_SpecScale * lerp(1.0, lit, sdfAmount));
 @M_GLOSS@
     // リムライト: 輪郭に近いところを光らせる（影の側は半分）。
     float rim = smoothstep(1.0 - @G@_RimWidth, 1.0, 1.0 - toward);
@@ -552,8 +557,9 @@ _SSS_MIX = """\
     float sssLitOwn = saturate((max(litRaw, litOwn) - sssFloor) / max(sssTop - sssFloor, 0.05));
     float sssDarkOwn = saturate(1.5 - 1.5 * sssLitOwn);
     sssDarkOwn *= sssDarkOwn * (3.0 - 2.0 * sssDarkOwn);
-    float sssDark = max(sssDarkOwn, min(@G@_SelfShadow, (1.0 + @cast_soft@) * (1.0 - open)));
-    sssDark = max(sssDark, fakeAmount * saturate(2.0 - 2.0 * fakeLit));
+    // 落ち影・落とす影の縁にも付けるか（「落ち影・落とす影にも付ける」。細い前髪の影では、両側の縁の線で影が 2 重に見えるので、下げられる）。
+    float sssDark = max(sssDarkOwn, min(@G@_SelfShadow, (1.0 + @cast_soft@) * (1.0 - open)) * @sss_cast@);
+    sssDark = max(sssDark, fakeAmount * saturate(2.0 - 2.0 * fakeLit) * @sss_cast@);
     float3 sssFade = 1.0 - saturate((float3(sssOwn, sssCast, sssFake) - sssSolid) / (1.0 - sssSolid));
     sssFade = lerp(sssFade * sqrt(sssFade), sssFade * sssFade * (3.0 - 2.0 * sssFade), sssBlur / (sssReach + sssBlur));
     float sssGlow = min(max(sssFade.x, smoothstep(0.0, 1.0, saturate(3.0 * sssLitOwn))), min(sssFade.y, sssFade.z));
@@ -783,6 +789,8 @@ struct FAKE_OUTPUT {
     float4 Pos : POSITION;
     float2 Tex : TEXCOORD0;
     float Depth : TEXCOORD1;
+    float3 Normal : TEXCOORD2; // 照明を受ける影の板だけが使う（世界の向き・位置）
+    float3 At : TEXCOORD3;
 };
 
 // shift は、ずらす量（x: 顔の横。正面から見て右が正、y: 顔の下）。
@@ -798,6 +806,8 @@ FAKE_OUTPUT FakeVS(float4 Pos : POSITION, float3 Normal : NORMAL, float2 Tex : T
     Out.Depth = 0.5 - (dot(at, FakeFront) + near) / (2.0 * FAKE_RANGE);
     Out.Pos = float4((float2(dot(at, FakeRight), dot(at, FakeUp)) - shift * amount) / FAKE_RANGE, Out.Depth, 1.0);
     Out.Tex = Tex;
+    Out.Normal = mul(Normal, (float3x3)WorldMatrix);
+    Out.At = mul(Pos, WorldMatrix).xyz;
     return Out;
 }
 
@@ -821,19 +831,37 @@ _FAKE_PASS = """\
     pass DrawFakeStretch {
         AlphaBlendEnable = FALSE; AlphaTestEnable = FALSE; CullMode = NONE;
         VertexShader = compile vs_3_0 FakeVS(-1.0, float2(@fake_x@, @fake_offset@), @fake_near@);
-        PixelShader = compile ps_3_0 FakePS(@fake_limit@, @fake_shape@);
+        PixelShader = compile ps_3_0 @fake_ps@(@fake_limit@, @fake_shape@);
     }
     pass DrawFakeFull {
         AlphaBlendEnable = FALSE; AlphaTestEnable = FALSE; CullMode = NONE;
         VertexShader = compile vs_3_0 FakeVS(1.0, float2(@fake_x@, @fake_offset@), @fake_near@);
-        PixelShader = compile ps_3_0 FakePS(@fake_limit@, @fake_shape@);
+        PixelShader = compile ps_3_0 @fake_ps@(@fake_limit@, @fake_shape@);
     }
     pass DrawFakeHalf {
         AlphaBlendEnable = FALSE; AlphaTestEnable = FALSE; CullMode = NONE;
         VertexShader = compile vs_3_0 FakeVS(0.5, float2(@fake_x@, @fake_offset@), @fake_near@);
-        PixelShader = compile ps_3_0 FakePS(@fake_limit@, @fake_shape@);
+        PixelShader = compile ps_3_0 @fake_ps@(@fake_limit@, @fake_shape@);
     }
 """
+# 照明を受ける影の板: 板のグループの明暗で影になる所だけを、影の形にする（板ごとに 1 つ）。
+_FAKE_LIGHT = """\
+@SDF_TEXTURE@float4x4 @G@_PlateHead : CONTROLOBJECT < string name = "(self)"; string item = "@sdf_bone@"; >;
+// 照明を受ける影の板: 板が、自分のグループの明暗（影の範囲と SDF）で光の当たる所は、影の形に入れない。
+float4 @G@_FakeLightPS(FAKE_OUTPUT IN, uniform float limit, uniform float shape) : COLOR0 {
+    bool found = dot(@G@_PlateHead[2].xyz, @G@_PlateHead[2].xyz) > 0.1;
+    float3 front = found ? -normalize(@G@_PlateHead[2].xyz) : float3(0.0, 0.0, -1.0);
+    float3 up = found ? normalize(@G@_PlateHead[1].xyz) : float3(0.0, 1.0, 0.0);
+    float3 right = found ? -normalize(@G@_PlateHead[0].xyz) : float3(-1.0, 0.0, 0.0);
+    float4 sdfH = @SDF_HERE@;
+    float4 sdfT = @SDF_THERE@;
+    clip(0.5 - lookPlateDark(normalize(IN.Normal), normalize(-LightDirection), IN.At, @HAS_SDF@, sdfH, sdfT, front, up, right,
+                             @G@_PlateHead[3].xyz, float4(@sdf_mode@, @sdf_value@, @sdf_flip@, @sdf_side@),
+                             float4(@sdf_offset@, @sdf_strength@, @sdf_blank@, @shade_pos@), float2(@fake_light_mode@, @fake_light_angle@)));
+    return FakePS(IN, limit, shape);
+}
+"""
+
 
 # マスクを描く .fx の部品。
 _MASK_SHOWN_PS = """\
@@ -1320,15 +1348,39 @@ def _fake_frame(look):
     return {"FAKE_RANGE": "%.1f" % FAKE_RANGE, "FAKE_SIZE": "%d" % FAKE_SIZE, "fake_bone": _in_string(_fake_bone(look))}
 
 
+def _fake_light(group, name):
+    """照明を受ける影の板の、ピクセルシェーダー（とその SDF の画像）。"""
+    sdf = bool(group["sdf_texture"]) and group["sdf_strength"] > 0.0
+    values = {"G": name, "sdf_bone": _in_string((group["sdf_bone"] or fx_surface.SDF_BONE).replace(chr(0x5C), "")),
+              "HAS_SDF": "1.0" if sdf else "0.0",
+              "SDF_TEXTURE": _fill(_TEXTURE, {"G": name, "KIND": "Plate", "FILE": _resource(group["sdf_texture"]), "MIPS": "",
+                                              "MIP": "NONE", "ADDRESS": "WRAP"}) if sdf else "",
+              "SDF_HERE": "tex2D(%s_PlateSampler, IN.Tex)" % name if sdf else "float4(0.0, 0.0, 0.0, 0.0)",
+              "SDF_THERE": "tex2D(%s_PlateSampler, float2(1.0 - IN.Tex.x, IN.Tex.y))" % name if sdf else "float4(0.0, 0.0, 0.0, 0.0)"}
+    for key in ("sdf_mode", "sdf_value", "sdf_side", "sdf_offset", "sdf_strength"):
+        values[key] = _number(float(group[key]))
+    values["shade_pos"] = _number(group["shade_pos"] + group["fake_light_shift"])  # 照明の影の出やすさは、ここにだけ効く
+    values["fake_light_mode"] = _number(float(group["fake_light_mode"]))
+    values["fake_light_angle"] = _number(group["fake_light_angle"])
+    for key in ("sdf_flip", "sdf_blank"):
+        values[key] = _number(1.0 if group[key] else 0.0)
+    return _fill(_FAKE_LIGHT, values)
+
+
 def build_fake_fx(look):
     """落とす影の形を描く .fx の中身。影を落とす側だけを、そのグループのずらす量で、顔の正面から見た絵に描く。"""
     members = _members(look)
     out = [_HEADER, _fill(_FAKE_MASK, _fake_frame(look))]
+    if any(_casts(look["groups"][index]) and look["groups"][index]["fake_light"] for index in sorted(members) + [0]):
+        out.insert(1, fx_library)
     for index in sorted(members) + [0]:
         group = look["groups"][index]
         cast = _casts(group)
         name = "G%d" % index
-        values = {"fake_offset": _number(group["fake_offset"]), "fake_x": _number(group["fake_x"]),
+        lighted = cast and group["fake_light"]
+        if lighted:
+            out.append(_fake_light(group, name))
+        values = {"fake_ps": name + "_FakeLightPS" if lighted else "FakePS","fake_offset": _number(group["fake_offset"]), "fake_x": _number(group["fake_x"]),
                   "fake_near": _number(0.1 if group["fake_hide"] else 0.0), "fake_limit": _number(0.01 if group["fake_hide"] else 0.3),
                   "fake_shape": _number(group["fake_alpha"] if group["fake_hide"] else 0.0)}
         for mmd_pass, suffix, _flag in (("object", "", "false"), ("object_ss", "SS", "true")):
