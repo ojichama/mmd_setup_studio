@@ -2262,6 +2262,17 @@ class MMDPBE_OT_pmxe_bone_click(Operator):
         return self._apply(context, False, False)
 
 
+def _keep_active_row(s, prop, new):
+    """並べ替えのあと、アクティブ行を同じ項目の新しい位置へ動かす。
+    動かさないと、パネルが入れ替わって来た別の項目を表示・編集してしまう。new は元の番号の新しい並び。"""
+    old = getattr(s, prop, -1)
+    if 0 <= old < len(new):
+        try:
+            setattr(s, prop, new.index(old))
+        except Exception:
+            pass
+
+
 class MMDPBE_OT_pmxe_move(Operator):
     bl_idname = "mmd_pbe.pmxe_move"
     bl_label = "並べ替え"
@@ -2313,6 +2324,7 @@ class MMDPBE_OT_pmxe_move(Operator):
             it.name = nm
             it.mtype = mt
             it.select = se
+        _keep_active_row(s, "pmxe_morph_index", new)
         framed = 0
         if root is not None:
             framed = _sync_morphs_to_display_frame(root, [(nm, mt) for nm, mt, se in data])
@@ -2347,6 +2359,7 @@ class MMDPBE_OT_pmxe_move(Operator):
             it.name = nm
             it.faces = fc
             it.select = se
+        _keep_active_row(s, "pmxe_mat_index", new)
         self.report({"INFO"}, "材質順（スロット順）を更新しました（%d 件移動）" % moved)
         return {"FINISHED"}
 
@@ -2364,6 +2377,7 @@ class MMDPBE_OT_pmxe_move(Operator):
             it = s.pmxe_bones.add()
             it.name = nm
             it.select = se
+        _keep_active_row(s, "pmxe_bone_index", new)
         arm = _pmxe_armature(context)
         moved = 0
         if arm is not None:
@@ -2382,6 +2396,7 @@ class MMDPBE_OT_pmxe_move(Operator):
             self.report({"WARNING"}, "リストで項目を選択してください")
             return {"CANCELLED"}
         new = _reorder_indices(n, sel, self.direction)
+        act = s.items[s.active_index].obj if 0 <= s.active_index < n else None
         objs = [s.items[i].obj for i in new if s.items[i].obj is not None]
         selflags = [s.items[i].select for i in new if s.items[i].obj is not None]
         _renumber_objects(objs)
@@ -2391,6 +2406,8 @@ class MMDPBE_OT_pmxe_move(Operator):
             it.name = o.name
             it.obj = o
             it.select = se
+        if act is not None and act in objs:
+            s.active_index = objs.index(act)     # パネルが動かした項目を指したままにする
         kind = "剛体" if s.pmxe_mode == "RIGID" else "Joint"
         self.report({"INFO"}, "%s の順番（名前連番）を更新しました" % kind)
         return {"FINISHED"}
