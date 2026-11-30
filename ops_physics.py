@@ -4788,8 +4788,11 @@ def _hf_bake(root, k):
                 c.inverse_matrix = im
         mt = _mmd_type(o)
         data = o.data
-        if data is not None and data.name_full not in seen and hasattr(data, "transform"):
-            seen.add(data.name_full)
+        # データは種類ごとに覚える。名前だけで覚えると、アーマチュアとメッシュのデータが同じ名前のとき
+        # （mmd_tools で読み込んだままのモデル）に、あとの方が飛ばされてメッシュだけ拡大されなかった
+        key = (o.type, data.name_full) if data is not None else None
+        if data is not None and key not in seen and hasattr(data, "transform"):
+            seen.add(key)
             if o.type == "MESH":
                 data.transform(S, shape_keys=True)
                 data.update()
