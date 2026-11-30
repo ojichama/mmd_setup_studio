@@ -73,6 +73,18 @@ def _parent_pick_update(self, context):
     from . import utils as _u
     if _u._PARENT_PICK_QUIET[0]:
         return
+    # 欄の値が、アクティブボーンの今の親と同じなら何もしない。
+    # 欄は「アクティブの親」を表示しているので、値を変えずに確定されたとき
+    # （欄を開いたまま一覧をクリックした等）に、選択中のボーン全部の親が
+    # アクティブの親へ付け替わっていた。
+    try:
+        _arm, _apb = _u._pmxe_active_pb(context)
+        if _apb is not None:
+            _cur = _apb.parent.name if _apb.parent else ""
+            if (self.pmxe_parent_pick or "").strip() == _cur:
+                return
+    except Exception:
+        pass
 
     def run():
         try:
