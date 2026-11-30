@@ -176,6 +176,7 @@ nav:
       - プリファレンス: viewer/preferences.md
       - 物理を確かめる: viewer/physics.md
       - 見た目を調整する: viewer/look.md
+      - 顔の SDF マップ: viewer/sdf.md
       - .fx を書き出す: viewer/fx-export.md
       - ray-mmd モード: viewer/ray-mmd.md
       - AlternativeFull モード: viewer/alternativefull.md
