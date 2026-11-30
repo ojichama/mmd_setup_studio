@@ -1561,6 +1561,8 @@ class MMDPBE_PT_bonetools(Panel):
         # ---- 準標準ボーン ----
         head, box = self._sec(layout, "ssb", "準標準ボーン", "OUTLINER_OB_ARMATURE")
         if box:
+            # 元になる標準ボーンだけのモデルを追加する（ボーンの無いところから始めるとき）
+            box.operator("mmd_pbe.std_bones_add", icon="ARMATURE_DATA")
             r = box.row(align=True)
             r.operator("mmd_pbe.ssb_select_all", text="全選択")
             col = box.column(align=True)

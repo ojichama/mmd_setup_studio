@@ -1085,6 +1085,69 @@ _SSB_FLAGS = ("ssb_root", "ssb_arm_twist", "ssb_wrist_twist", "ssb_upper2", "ssb
               "ssb_dummy", "ssb_shoulder_cancel", "ssb_thumb0")
 
 
+class MMDPBE_OT_std_bones_add(Operator):
+    bl_idname = "mmd_pbe.std_bones_add"
+    bl_label = "標準ボーンを追加"
+    bl_description = ("MMD の標準ボーン（全ての親・センター・上半身・腕・指・足・足ＩＫ など 91 本、表示枠つき）だけの"
+                      "モデルをシーンに追加する。ここから準標準ボーンを足したり、メッシュを付けたりできる")
+    bl_options = {"REGISTER", "UNDO"}
+
+    scale: bpy.props.FloatProperty(
+        name="拡大率", default=0.08, min=0.0001, soft_min=0.01, soft_max=1.0, precision=4,
+        description="読み込むときの拡大率。mmd_tools でモデルを読み込むときと同じ値にする（既定 0.08）")
+
+    def execute(self, context):
+        import os
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "standard_bones.pmx")
+        if not os.path.isfile(path):
+            self.report({"ERROR"}, "標準ボーンのファイルが見つかりません（アドオンを入れ直してください）")
+            return {"CANCELLED"}
+        if not hasattr(bpy.ops.mmd_tools, "import_model"):
+            self.report({"ERROR"}, "mmd_tools が見つかりません（有効にしてください）")
+            return {"CANCELLED"}
+        try:
+            if context.object is not None and context.object.mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+        except Exception:
+            pass
+        before = set(bpy.data.objects)
+        try:
+            bpy.ops.mmd_tools.import_model(filepath=path, scale=self.scale, types={"ARMATURE", "DISPLAY"})
+        except Exception as e:
+            self.report({"ERROR"}, "標準ボーンを読み込めませんでした: %s" % e)
+            return {"CANCELLED"}
+        new = [o for o in bpy.data.objects if o not in before]
+        root = next((o for o in new if getattr(o, "mmd_type", "") == "ROOT"), None)
+        arm = next((o for o in new if o.type == "ARMATURE"), None)
+        if root is None or arm is None:
+            self.report({"ERROR"}, "標準ボーンを読み込めませんでした")
+            return {"CANCELLED"}
+        # ファイル名から付く名前を、分かる名前にする
+        try:
+            root.name = "標準ボーン"
+            root.mmd_root.name = "標準ボーン"
+            arm.name = "標準ボーン_arm"
+            arm.data.name = "標準ボーン_arm"
+        except Exception:
+            pass
+        # 続けて準標準ボーンを作れるよう、追加したアーマチュアを選んでおく
+        try:
+            for o in context.selected_objects:
+                o.select_set(False)
+            arm.select_set(True)
+            context.view_layer.objects.active = arm
+        except Exception:
+            pass
+        try:
+            _rebuild_pmxe_bones(context)
+            _tag_redraw_view3d()
+        except Exception:
+            pass
+        self.report({"INFO"}, "標準ボーン %d 本を追加しました（%s）"
+                    % (sum(1 for b in arm.data.bones if not b.name.startswith(("_dummy_", "_shadow_"))), root.name))
+        return {"FINISHED"}
+
+
 class MMDPBE_OT_ssb_select_all(Operator):
     bl_idname = "mmd_pbe.ssb_select_all"
     bl_label = "全選択"
@@ -1213,6 +1276,7 @@ class MMDPBE_OT_twist_axis_fix(Operator):
 
 
 classes = (
+    MMDPBE_OT_std_bones_add,
     MMDPBE_OT_ssb_select_all,
     MMDPBE_OT_ssb_create,
     MMDPBE_OT_ssb_replace_weights,
