@@ -158,6 +158,52 @@ class MMDPBE_OT_joint_set_rigid(Operator):
         return {"FINISHED"}
 
 
+class MMDPBE_OT_joint_copy_rigid(Operator):
+    bl_idname = "mmd_pbe.joint_copy_rigid"
+    bl_label = "接続剛体を選択中へコピー"
+    bl_description = "アクティブのジョイントの接続剛体（A か B）を、一覧で選択中のほかのジョイントにも設定する"
+    bl_options = {"REGISTER", "UNDO", "INTERNAL"}
+
+    slot: EnumProperty(items=[("A", "A", ""), ("B", "B", "")],
+                       default="A", options={"HIDDEN"})
+
+    def execute(self, context):
+        obj = _active_obj(context)
+        if obj is None or _mmd_type(obj) != "JOINT" or obj.rigid_body_constraint is None:
+            self.report({"WARNING"}, "一覧でジョイントを選んでください")
+            return {"CANCELLED"}
+        src = obj.rigid_body_constraint
+        tgt = src.object1 if self.slot == "A" else src.object2
+        if tgt is None:
+            self.report({"WARNING"}, "接続剛体%sが未設定です" % self.slot)
+            return {"CANCELLED"}
+        n = same = 0
+        for o in _checked_objects(context, "JOINT"):
+            if o is obj:
+                continue
+            rbc = o.rigid_body_constraint
+            if rbc is None:
+                continue
+            other = rbc.object2 if self.slot == "A" else rbc.object1
+            if other is tgt:
+                same += 1                  # A と B が同じ剛体になるジョイントは作らない
+                continue
+            if self.slot == "A":
+                rbc.object1 = tgt
+            else:
+                rbc.object2 = tgt
+            n += 1
+        if n == 0 and same == 0:
+            self.report({"WARNING"}, "一覧でほかのジョイントも選んでください")
+            return {"CANCELLED"}
+        msg = "接続剛体%s「%s」を %d 件に設定" % (self.slot, tgt.name, n)
+        if same:
+            msg += "（A と B が同じ剛体になる %d 件は変えていません）" % same
+        self.report({"INFO"}, msg)
+        _tag_redraw_view3d()
+        return {"FINISHED"}
+
+
 class MMDPBE_OT_bone_flag_toggle(Operator):
     bl_idname = "mmd_pbe.bone_flag_toggle"
     bl_label = "ボーン性能を切替"
@@ -4883,6 +4929,7 @@ classes = (
     MMDPBE_OT_apply_rigid,
     MMDPBE_OT_apply_rigid_field,
     MMDPBE_OT_joint_set_rigid,
+    MMDPBE_OT_joint_copy_rigid,
     MMDPBE_OT_bone_flag_toggle,
     MMDPBE_OT_set_display_children,
     MMDPBE_OT_set_tip_bones,

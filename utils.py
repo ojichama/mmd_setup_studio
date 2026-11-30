@@ -91,6 +91,12 @@ __all__ = [
     '_le_apply',
     '_live_multi_edit_tick',
     '_le_resync',
+    '_le_selected_others',
+    '_le_others_snapshot',
+    '_le_after_operator',
+    '_install_le_guard',
+    '_le_on_undo',
+    '_le_undo_handlers',
     '_GROUP_PALETTE',
     '_pmxe_color_rigid_group',
     '_pmxe_color_rigids',
@@ -1007,14 +1013,7 @@ def _live_multi_edit_tick(context, s, mode):
         return
     diffs = {k: v for k, v in cur.items() if _le_snap.get(k) != v}
     if diffs:
-        if mode == "BONE":
-            targets = [tb for tb in (arm.pose.bones.get(it.name)
-                                     for it in s.pmxe_bones
-                                     if it.select and it.name != active.name)
-                       if tb is not None]
-        else:
-            targets = [it.obj for it in s.items
-                       if it.select and it.obj is not None and it.obj is not active]
+        targets, _specs = _le_selected_others(context, s, mode)
         for t in targets:
             _le_apply(diffs, t)
     _le_snap = cur
@@ -1045,6 +1044,98 @@ def _le_resync(context):
         _le_key = (mode, active.name)
         specs = _LE_RIGID if mode == "RIGID" else _LE_JOINT
         _le_snap = _le_collect(specs, active)
+
+
+def _le_selected_others(context, s, mode):
+    """ライブ一括編集で、アクティブ以外に写す先（一覧で選択中の項目）と項目の並び（specs）を返す。"""
+    if mode == "BONE":
+        arm, pb = _pmxe_active_pb(context)
+        if arm is None or pb is None:
+            return [], None
+        return ([tb for tb in (arm.pose.bones.get(it.name) for it in s.pmxe_bones
+                               if it.select and it.name != pb.name) if tb is not None], _LE_BONE)
+    active = _active_obj(context)
+    if active is None:
+        return [], None
+    return ([it.obj for it in s.items if it.select and it.obj is not None and it.obj is not active],
+            _LE_RIGID if mode == "RIGID" else _LE_JOINT)
+
+
+def _le_others_snapshot(context):
+    """ボタンを押す前の、選択中のほかの項目の値。ライブ一括編集がオフなら None。"""
+    try:
+        s = context.scene.mmd_pbe
+        mode = s.pmxe_mode
+        if not getattr(s, "live_multi_edit", False) or mode not in {"RIGID", "JOINT", "BONE"}:
+            return None
+        others, specs = _le_selected_others(context, s, mode)
+        if specs is None:
+            return None
+        return {t.name: _le_collect(specs, t) for t in others}
+    except Exception:
+        return None
+
+
+def _le_after_operator(context, before):
+    """ボタンが、アクティブ以外の選択中の項目も書き換えたなら、アクティブの変化を写さないよう基準を取り直す。
+    乗算・加算の一括適用や理論値のように項目ごとに別の値を入れる操作のあと、アクティブの値が
+    ほかの項目へ写され、全部が同じ値になっていた。アクティブだけを変えるボタン（ボーンの性能の切り替え等）は、
+    いままでどおり選択中のほかの項目へ写す。"""
+    if not before:
+        return
+    try:
+        s = context.scene.mmd_pbe
+        others, specs = _le_selected_others(context, s, s.pmxe_mode)
+        if specs is None:
+            return
+        for t in others:
+            prev = before.get(t.name)
+            if prev is not None and _le_collect(specs, t) != prev:
+                _le_resync(context)
+                return
+    except Exception:
+        pass
+
+
+def _install_le_guard(modules):
+    """mmd_pbe のボタンの execute を包み、ほかの項目も書き換えたボタンのあとはライブ一括編集の基準を取り直す。登録の前に呼ぶ。"""
+    n = 0
+    for m in modules:
+        for c in getattr(m, "classes", ()):
+            if not getattr(c, "bl_idname", "").startswith("mmd_pbe."):
+                continue
+            orig = c.__dict__.get("execute")
+            if orig is None or getattr(orig, "_pbe_le_guard", False):
+                continue
+
+            def make(fn):
+                def execute(self, context):
+                    before = _le_others_snapshot(context)
+                    try:
+                        return fn(self, context)
+                    finally:
+                        _le_after_operator(context, before)
+                execute._pbe_le_guard = True
+                execute.__wrapped__ = fn
+                return execute
+            c.execute = make(orig)
+            n += 1
+    return n
+
+
+def _le_on_undo(*_args):
+    """元に戻す・やり直しのあとは、アクティブの値が戻っても写さない（次の見回りで基準を取り直す）。"""
+    global _le_key
+    _le_key = None
+
+
+def _le_undo_handlers(add=True):
+    for lst in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post):
+        for h in list(lst):
+            if getattr(h, "__name__", "") == "_le_on_undo":
+                lst.remove(h)
+        if add:
+            lst.append(_le_on_undo)
 
 
 _GROUP_PALETTE = [
@@ -3841,12 +3932,14 @@ def _draw_pmxe_joint(layout, context):
                           text=(rbc.object1.name if rbc.object1 else "（未設定）"),
                           icon="MESH_ICOSPHERE")
         opa.slot = "A"
+        ra.operator("mmd_pbe.joint_copy_rigid", text="", icon="COPYDOWN").slot = "A"
         rbb = layout.row(align=True)
         rbb.label(text="接続剛体B:")
         opb = rbb.operator("mmd_pbe.joint_set_rigid",
                            text=(rbc.object2.name if rbc.object2 else "（未設定）"),
                            icon="MESH_ICOSPHERE")
         opb.slot = "B"
+        rbb.operator("mmd_pbe.joint_copy_rigid", text="", icon="COPYDOWN").slot = "B"
     # 位置・回転は複数選択したJointすべてへ反映（ミラープロパティ経由）
     layout.prop(context.scene.mmd_pbe, "me_loc", text="位置")
     layout.prop(context.scene.mmd_pbe, "me_rot", text="回転")

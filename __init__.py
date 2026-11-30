@@ -32,6 +32,11 @@ def register():
         utils._install_start_frame(_MODULES)
     except Exception:
         pass
+    # ほかの項目も書き換えたボタンのあとは、ライブ一括編集でアクティブの値を写さない
+    try:
+        utils._install_le_guard(_MODULES)
+    except Exception:
+        pass
     for m in _MODULES:
         for c in m.classes:
             # 起動中アドオンへの上書きインストール対策: 古い登録が残っていれば解除してから登録
@@ -45,6 +50,7 @@ def register():
                 bpy.utils.register_class(c)
     bpy.types.Scene.mmd_pbe = bpy.props.PointerProperty(type=properties.MMDPBE_Settings)
     utils._ensure_live_timer()
+    utils._le_undo_handlers(True)
     if utils._on_load_post_ensure_timer not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(utils._on_load_post_ensure_timer)
     utils._build_group_icons()
@@ -94,6 +100,10 @@ def unregister():
         pass
     try:
         ops_physics._bdw_unregister()
+    except Exception:
+        pass
+    try:
+        utils._le_undo_handlers(False)
     except Exception:
         pass
     utils._free_group_icons()
