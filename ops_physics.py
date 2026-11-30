@@ -4809,6 +4809,13 @@ def _hf_bake(root, k):
             for pb in o.pose.bones:
                 if pb.location.length > 0.0:
                     pb.location = pb.location * k
+            # ポーズ側のボーン位置（pb.head など）を作り直させる。印を付けないと古い大きさのまま残り、
+            # 直後に自動物理を作る・作り直すと、剛体が元の大きさの位置に置かれた
+            try:
+                o.data.update_tag()
+                o.update_tag(refresh={"OBJECT", "DATA"})
+            except Exception:
+                pass
         if o.type == "EMPTY":
             o.empty_display_size *= k
         if mt == "JOINT" and o.rigid_body_constraint is not None:
